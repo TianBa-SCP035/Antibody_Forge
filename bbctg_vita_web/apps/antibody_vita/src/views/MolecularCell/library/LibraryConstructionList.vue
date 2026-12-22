@@ -927,7 +927,12 @@ export default {
     },
     canManage() {
       const info = useUserStore().userInfo
-      return !isSuperuser(info) && canHold(info, 'molecular.library.manage', 'molecular.library.manage_type.phage_display')
+      return !isSuperuser(info) && canHold(
+        info,
+        'molecular.library.manage',
+        'molecular.library.manage_type.plate_single_cell',
+        'molecular.library.manage_type.phage_display',
+      )
     },
     canNgs() {
       return this.canManage && this.scopesReady && this.buildTypeManageScope?.length !== 0

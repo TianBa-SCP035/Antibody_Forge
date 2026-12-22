@@ -396,18 +396,20 @@ class ReferenceDrugTests(DbTestCase):
                 "id": created["id"],
                 "synthesis_started_at": "2026-12-09 09:00:00",
             }, ordered_by="测试员", can_edit=False)
-        with self.assertRaisesRegex(ForbiddenError, "杨静或王雅洁"):
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改下单人"):
             service.save(self.db, {"id": created["id"], "ordered_by": "杨静"}, ordered_by="测试员")
         changed = service.save(self.db, {
             "id": created["id"],
             "ordered_by": "王雅洁",
             "ordered_at": "2026-12-09 08:00:00",
-        }, ordered_by="杨静", can_edit=False)
+        }, ordered_by="杨静", can_edit=False, can_edit_order=True)
         self.assertEqual(changed["ordered_by"], "王雅洁")
         self.assertEqual(changed["ordered_at"], created["ordered_at"])
         self.assertNotEqual(changed["ordered_at"], "2026-12-09 08:00:00")
         self.assertEqual(changed["target_name"], "PD-1")
-        again = service.save(self.db, {"id": created["id"], "ordered_by": "杨静"}, ordered_by="王雅洁")
+        again = service.save(
+            self.db, {"id": created["id"], "ordered_by": "杨静"}, ordered_by="王雅洁", can_edit_order=True,
+        )
         self.assertEqual(again["ordered_by"], "杨静")
         self.assertEqual(again["ordered_at"], created["ordered_at"])
 
@@ -755,7 +757,7 @@ class ReferenceDrugHttpTests(DbTestCase):
             "id": body["id"],
             "project_level": "S",
         }).status_code, 422)
-        yang = self._client({"molecular.page.reference_drug", "molecular.reference_drug.edit"}, "杨静")
+        yang = self._client({"molecular.page.reference_drug", "molecular.reference_drug.edit", "molecular.total_admin"}, "杨静")
         renamed = yang.post("/api/molecular-cell/reference-drug/save", json={
             "id": body["id"],
             "ordered_by": "王雅洁",
@@ -871,7 +873,7 @@ class ReferenceDrugHttpTests(DbTestCase):
         edit = self._client({"molecular.reference_drug.edit"}, "测试员")
         yang_edit = self._client({"molecular.reference_drug.edit"}, "杨静")
         manage_only = self._client({"molecular.reference_drug.manage"}, "杨静")
-        jing_no_edit = self._client({"molecular.page.reference_drug"}, "杨静", job_no="BJ1404")
+        jing_no_edit = self._client({"molecular.page.reference_drug", "molecular.total_admin"}, "杨静")
         both_yang = self._client({"molecular.reference_drug.edit", "molecular.reference_drug.manage"}, "杨静")
         superuser = self._client(set(), "测试员", is_superuser=True)
 
@@ -963,20 +965,19 @@ class ReferenceDrugHttpTests(DbTestCase):
                     self.db.rollback()
                     self.assertEqual(self.db.get(MolecularReferenceDrug, first["id"]).target_name, "PD-1")
 
-        # 有编辑码且为杨静：可批量改下单人 + 普通字段，仍不能改合成时间/备注
-        renamed = yang_edit.post(url, json={"items": [
+        # 有编辑码且同时具备管理权限：可批量改下单人 + 普通字段，无管理权限仅叫杨静不能改下单人
+        self.assertEqual(
+            yang_edit.post(url, json={"items": [
+                {"id": first["id"], "ordered_by": "王雅洁", "_expected": {"ordered_by": "杨静"}},
+            ]}).status_code,
+            403,
+        )
+        renamed = both_yang.post(url, json={"items": [
             {"id": first["id"], "ordered_by": "王雅洁", "_expected": {"ordered_by": "杨静"}},
             {"id": second["id"], "antibody_name": "Ab2-Y", "_expected": {"antibody_name": "Ab2"}},
         ]})
         self.assertEqual(renamed.status_code, 200, renamed.text)
         self.assertEqual(renamed.json()["data"]["items"][0]["ordered_by"], "王雅洁")
-        self.assertEqual(
-            yang_edit.post(url, json={"items": [
-                {"id": first["id"], "ordered_by": "杨静"},
-                {"id": second["id"], "synthesis_started_at": "2026-12-09 11:00:00"},
-            ]}).status_code,
-            403,
-        )
         self.db.rollback()
         self.assertEqual(self.db.get(MolecularReferenceDrug, first["id"]).ordered_by, "王雅洁")
 

@@ -475,7 +475,7 @@ import {
   workbenchRowClickMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
-import { canHold, canManageModule } from '#/utils/molecularManage'
+import { canManageModule } from '#/utils/molecularManage'
 import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
 import { orderListHeaders } from '../orderListHeaders'
 import { FIELDS, LNP_ORDER_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE, WORKBENCH_COLUMNS } from './lnpOrderColumns.js'
@@ -616,10 +616,10 @@ export default {
       return hasAccessCode(info, LNP_ORDER_PAGE) && (hasAccessCode(info, LNP_ORDER_EDIT) || this.canManage)
     },
     canManage() {
-      return canManageModule(useUserStore().userInfo, 'molecular.lnp.manage')
+      return canManageModule(useUserStore().userInfo, 'molecular.lnp_order.manage')
     },
     canRecord() {
-      return canHold(useUserStore().userInfo, 'molecular.lnp_order.manage', 'molecular.lnp.manage')
+      return this.canManage
     },
     workbenchColumns() {
       const columns = Array.isArray(WORKBENCH_COLUMNS) ? WORKBENCH_COLUMNS : []

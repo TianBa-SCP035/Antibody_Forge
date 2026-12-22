@@ -998,7 +998,7 @@ class LnpServiceTests(DbTestCase):
         routed = weekly_routes.save_remark(
             weekly_routes.RemarkRequest(id=weekly.id, remark="路由可以"),
             self.db,
-            _user(["molecular.lnp.manage"]),
+            _user(["molecular.lnp_weekly.manage"]),
         )
         self.assertEqual(routed["data"]["remark"], "路由可以")
         self.assertEqual(routed["data"]["status"], "已确认")
@@ -1047,7 +1047,7 @@ class LnpServiceTests(DbTestCase):
         actor = SimpleNamespace(display_name="测试员")
         blocked_users = (
             _user(["molecular.page.mrna_library", "molecular.mrna_library.edit"]),
-            _user(["molecular.lnp.manage"], is_superuser=True),
+            _user(["molecular.mrna_library.manage"], is_superuser=True),
             _user(["molecular.lnp_weekly.manage"]),
         )
         for blocked in blocked_users:
@@ -1065,8 +1065,8 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(fresh.remark)
         self.assertEqual(fresh.species, "猴")
         for allowed in (
-            _user(["molecular.page.mrna_library"], job_no="BJ1404"),
-            _user(["molecular.lnp.manage"]),
+            _user(["molecular.page.mrna_library", "molecular.total_admin"]),
+            _user(["molecular.mrna_library.manage"]),
         ):
             routed = library_routes.save_stock(
                 library_routes.SaveRequest.model_validate({"id": created["id"], "remark": "可\n改"}),
@@ -1417,10 +1417,10 @@ class LnpServiceTests(DbTestCase):
         self.db.commit()
         row_id = row.id
         with self.assertRaises(ForbiddenError):
-            weekly_service.reject_row(self.db, row_id, job_no="BJ0289")
+            weekly_service.reject_row(self.db, row_id, can_reject=False)
         self.db.refresh(row)
         self.assertEqual(row.status, "已确认")
-        rejected = weekly_service.reject_row(self.db, row_id, job_no="BJ1308")
+        rejected = weekly_service.reject_row(self.db, row_id, can_reject=True)
         self.assertEqual(rejected["id"], row_id)
         self.assertEqual(rejected["status"], "待确认")
         self.assertIsNone(rejected["confirmed_by"])
@@ -1446,7 +1446,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(neighbor.confirmed_by, "别人")
         self.assertEqual(neighbor.concentration, "邻")
         with self.assertRaisesRegex(ValueError, "不用驳回"):
-            weekly_service.reject_row(self.db, pending.id, job_no="BJ1404")
+            weekly_service.reject_row(self.db, pending.id, can_reject=True)
         self.db.refresh(pending)
         self.assertEqual(pending.status, "待确认")
         self.assertEqual(pending.concentration, "待")
@@ -1476,7 +1476,7 @@ class LnpServiceTests(DbTestCase):
             "single_amount": "3",
         }, actor="李婉绮")
         manual = handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
-        weekly_service.reject_row(self.db, manual["id"], job_no="BJ2300")
+        weekly_service.reject_row(self.db, manual["id"], can_reject=True)
         manual_again = handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
         self.assertEqual(manual_again["id"], manual["id"])
         self.assertEqual(manual_again["status"], "已确认")
@@ -1622,7 +1622,7 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNotNone(pending)
         with self.assertRaisesRegex(ValueError, "确认后不能删除"):
             handoff.delete_handoff(self.db, scheme["source_key"], "2026-12-07", actor="李婉绮")
-        weekly_service.reject_row(self.db, confirmed["id"], job_no="BJ1308")
+        weekly_service.reject_row(self.db, confirmed["id"], can_reject=True)
         again = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
         reopened = next(item for item in again["items"] if item["project_code"] == "P1")
         self.assertTrue(reopened["can_delete"])
@@ -1717,7 +1717,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(other.status, "待确认")
         self.assertEqual(blank.status, "待确认")
         self.assertEqual(later.status, "待确认")
-        yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
+        yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静", manager_view=True)
         self.assertEqual([item["id"] for item in yang["items"]], [own.id])
         self.assertEqual(yang["items"][0]["status"], "已确认")
         self.assertTrue(yang["progress"]["all_confirmed"])
@@ -1727,7 +1727,7 @@ class LnpServiceTests(DbTestCase):
             [(item["owner_name"], item["confirmed"], item["pending"]) for item in yang["progress"]["owners"]],
             [("李婉绮", 1, 0)],
         )
-        liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东")
+        liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东", manager_view=True)
         self.assertEqual([item["id"] for item in liang["items"]], [own.id])
         self.assertEqual(liang["progress"]["blank_owner"], 0)
         self.assertEqual(liang["progress"]["owners"], yang["progress"]["owners"])
@@ -1813,12 +1813,12 @@ class LnpServiceTests(DbTestCase):
         add("pending", status="待确认")
         add("next", week_start=date(2026, 12, 14))
         query = dict(week_start="2026-12-07", keyword="王_", export_status="未导出", limit=1, page=2)
-        for viewer, last in (("杨静", normal), ("别人", boost)):
-            page = weekly_service.get_list(self.db, query, viewer=viewer, refresh=False)
+        for viewer, is_mgr, last in (("杨静", True, normal), ("别人", False, boost)):
+            page = weekly_service.get_list(self.db, query, viewer=viewer, refresh=False, manager_view=is_mgr)
             self.assertEqual(page["total"], 2)
             self.assertEqual(page["stats"]["已确认"], 2)
             self.assertEqual([r["id"] for r in page["items"]], [last.id])
-            if viewer == "杨静":
+            if is_mgr:
                 self.assertEqual(page["progress"]["pending_owners"], [])
                 self.assertTrue(page["progress"]["all_confirmed"])
             else:
@@ -1839,8 +1839,8 @@ class LnpServiceTests(DbTestCase):
             "sort_field": "project_code", "sort_dir": "asc",
             "field_filters": [{"field": "owner_name", "values": ["甲"]}],
         }
-        for viewer in ("杨静", "普通查看者"):
-            page = weekly_service.get_list(self.db, query, viewer=viewer, refresh=False)
+        for viewer, is_mgr in (("杨静", True), ("普通查看者", False)):
+            page = weekly_service.get_list(self.db, query, viewer=viewer, refresh=False, manager_view=is_mgr)
             self.assertEqual(page["total"], 2)
             self.assertEqual([r["project_code"] for r in page["items"]], ["B"])
         query["field_filters"].append({"field": "project_code", "values": ["B"]})
@@ -1913,10 +1913,10 @@ class LnpServiceTests(DbTestCase):
         later = weekly_service.week_progress(self.db, nxt)
         self.assertEqual(later["owners"], [{"owner_name": "于卓", "confirmed": 0, "pending": 1}])
         self.assertEqual(later["blank_owner"], 0)
-        shown = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
+        shown = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静", manager_view=True)
         self.assertEqual(shown["progress"]["owners"], progress["owners"])
         self.assertEqual(shown["progress"]["blank_owner"], 1)
-        liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东")
+        liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东", manager_view=True)
         self.assertEqual(liang["progress"]["owners"], progress["owners"])
         hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="李婉绮")
         self.assertNotIn("progress", hidden)
@@ -2118,7 +2118,7 @@ class LnpServiceTests(DbTestCase):
         self.assertFalse(manual["can_confirm"])
         self.assertTrue(by_key[plain["source_key"]]["can_confirm"])
 
-        hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
+        hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静", manager_view=True)
         self.assertNotIn("P-HAND", [item["project_code"] for item in hidden["items"]])
         self.assertFalse(hidden["progress"]["all_confirmed"])
         self.assertEqual(hidden["progress"]["pending_owners"], [{"owner_name": "王五", "count": 1}])
@@ -2143,7 +2143,7 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(saved["lipid"])
         self.assertEqual(saved["confirmed_by"], "李婉绮")
         handoff.confirm_handoff(self.db, plain["source_key"], "2026-12-07", actor="王五")
-        yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
+        yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静", manager_view=True)
         self.assertEqual(
             [item["project_code"] for item in yang["items"] if item["project_code"] in {"P-HAND", "P-PLAIN"}],
             ["P-HAND", "P-PLAIN"],
@@ -3188,7 +3188,7 @@ class LnpServiceTests(DbTestCase):
         weekly_service.confirm(self.db, {"id": row.id}, confirmed_by="李婉绮")
         row.owner_name = None
         self.db.commit()
-        yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07"}, viewer="杨静")
+        yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07"}, viewer="杨静", manager_view=True)
         self.assertEqual(yang["total"], 1)
         self.assertFalse(yang["progress"]["all_confirmed"])
         self.db.refresh(row)
@@ -3235,7 +3235,7 @@ class LnpServiceTests(DbTestCase):
             ["P-ALC", "P-SM-H", "P-SM-B", "P-SM-M", "P-NO", "P-BOOST"],
         )
         self.assertTrue(all("boost_label" not in item for item in plain["items"]))
-        yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
+        yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静", manager_view=True)
         self.assertEqual(
             [item["project_code"] for item in yang["items"]],
             ["P-BOOST", "P-ALC", "P-SM-H", "P-SM-B", "P-SM-M", "P-NO"],
@@ -3243,7 +3243,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(yang["items"][0]["boost_label"], "冲击")
         self.assertEqual(yang["items"][0]["order_kind"], "冲击")
         self.assertTrue(all("boost_label" not in item for item in yang["items"][1:]))
-        liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东")
+        liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东", manager_view=True)
         self.assertEqual(
             [item["project_code"] for item in liang["items"]],
             [item["project_code"] for item in yang["items"]],
@@ -5014,8 +5014,12 @@ class LnpManageGateTests(unittest.TestCase):
             "molecular.page.lnp_weekly",
         })
         superuser = _user(set(), is_superuser=True)
-        manager = _user({"molecular.lnp.manage"})
-        yang = _user(set(), job_no="BJ1404")
+        manager = _user({
+            "molecular.lnp_order.manage",
+            "molecular.mrna_library.manage",
+            "molecular.lnp_weekly.manage",
+        })
+        yang = _user({"molecular.total_admin"})
         for key in ("lnp_order", "mrna_library", "lnp_weekly"):
             self.assertFalse(can_manage(page, key))
             self.assertFalse(can_manage(superuser, key))
@@ -5035,31 +5039,30 @@ class LnpManageGateTests(unittest.TestCase):
         self.assertIn(_require_edit_or_manage, save_deps)
         self.assertNotIn(_require_manage, save_deps)
 
-        _require_manage(_user({"molecular.lnp.manage"}))
         _require_manage(_user({"molecular.lnp_order.manage"}))
-        _require_manage(_user(set(), job_no="BJ1404"))
+        _require_manage(_user({"molecular.total_admin"}))
         for blocked in (
             _user({"molecular.page.lnp_order", "molecular.lnp_order.edit"}),
-            _user({"molecular.lnp.manage"}, is_superuser=True),
+            _user({"molecular.lnp_order.manage"}, is_superuser=True),
             _user(set(), is_superuser=True),
             _user({"molecular.lnp_weekly.manage"}),
             _user({"molecular.mrna_library.manage"}),
-            _user(set(), job_no="BJ1308"),
+            _user({"molecular.lnp_weekly.reject"}),
         ):
             with self.assertRaises(HTTPException) as caught:
                 _require_manage(blocked)
             self.assertEqual(caught.exception.status_code, 403)
 
-    def test_reject_gate_is_three_job_numbers(self):
-        self.assertTrue(weekly_service.can_reject_weekly("BJ1404"))
-        self.assertTrue(weekly_service.can_reject_weekly(" BJ2300 "))
-        self.assertTrue(weekly_service.can_reject_weekly("BJ1308"))
+    def test_reject_gate_uses_explicit_permissions(self):
+        self.assertTrue(weekly_service.can_reject_weekly(_user({"molecular.total_admin"})))
+        self.assertTrue(weekly_service.can_reject_weekly(_user({"molecular.lnp_weekly.manage"})))
+        self.assertTrue(weekly_service.can_reject_weekly(_user({"molecular.lnp_weekly.reject"})))
         self.assertFalse(weekly_service.can_reject_weekly(None))
-        self.assertFalse(weekly_service.can_reject_weekly(""))
-        self.assertFalse(weekly_service.can_reject_weekly("BJ0289"))
-        self.assertFalse(can_manage(_user(set(), job_no="BJ1308"), "lnp_weekly"))
+        self.assertFalse(weekly_service.can_reject_weekly(_user(set())))
+        self.assertFalse(weekly_service.can_reject_weekly(_user({"molecular.lnp_weekly.manage"}, is_superuser=True)))
+        self.assertFalse(can_manage(_user({"molecular.lnp_weekly.reject"}), "lnp_weekly"))
 
-    def test_split_codes_do_not_open_unread_or_the_other_pages(self):
+    def test_split_codes_do_not_open_the_other_pages(self):
         order_code = PERMISSIONS["molecular.lnp_order.manage"]
         mrna_code = PERMISSIONS["molecular.mrna_library.manage"]
         self.assertEqual(order_code.name, "抗原LNP下单管理人")
@@ -5069,19 +5072,21 @@ class LnpManageGateTests(unittest.TestCase):
         order_only = _user({"molecular.lnp_order.manage"})
         mrna_only = _user({"molecular.mrna_library.manage"})
         superuser = _user({"molecular.lnp_order.manage", "molecular.mrna_library.manage"}, is_superuser=True)
+        self.assertTrue(can_manage(order_only, "lnp_order"))
+        self.assertFalse(can_manage(order_only, "mrna_library"))
+        self.assertFalse(can_manage(order_only, "lnp_weekly"))
+        self.assertFalse(can_manage(mrna_only, "lnp_order"))
+        self.assertTrue(can_manage(mrna_only, "mrna_library"))
+        self.assertFalse(can_manage(mrna_only, "lnp_weekly"))
         for key in ("lnp_order", "mrna_library", "lnp_weekly"):
-            self.assertFalse(can_manage(order_only, key))
-            self.assertFalse(can_manage(mrna_only, key))
             self.assertFalse(can_manage(superuser, key))
         self.assertTrue(can_manage_order(order_only))
-        self.assertTrue(can_manage_order(_user({"molecular.lnp.manage"})))
-        self.assertTrue(can_manage_order(_user(set(), job_no="BJ1404")))
+        self.assertTrue(can_manage_order(_user({"molecular.total_admin"})))
         self.assertFalse(can_manage_order(mrna_only))
         self.assertFalse(can_manage_order(_user({"molecular.lnp_order.edit"})))
         self.assertFalse(can_manage_order(superuser))
         self.assertTrue(can_manage_mrna(mrna_only))
-        self.assertTrue(can_manage_mrna(_user({"molecular.lnp.manage"})))
-        self.assertTrue(can_manage_mrna(_user(set(), job_no="BJ1404")))
+        self.assertTrue(can_manage_mrna(_user({"molecular.total_admin"})))
         self.assertFalse(can_manage_mrna(order_only))
         self.assertFalse(can_manage_mrna(superuser))
 
@@ -5653,7 +5658,7 @@ class YieldCheckoutTests(DbTestCase):
         remember_new(self.db, "lnp_weekly", already.id)
         remember_new(self.db, "lnp_weekly", waiting.id)
         self.db.commit()
-        manager = _user(["molecular.page.lnp_weekly", "molecular.lnp.manage"])
+        manager = _user(["molecular.page.lnp_weekly", "molecular.lnp_weekly.manage"])
         self.assertEqual(counts(self.db, manager).get("lnp_weekly"), 1)
 
         weekly_service.export_week(self.db, {"ids": [fresh.id]}, record_export=False)
@@ -5722,7 +5727,7 @@ class YieldCheckoutTests(DbTestCase):
         ))
         self.db.commit()
 
-        listed = weekly_service.get_list(self.db, {"week_start": "2026-12-14", "limit": 20}, viewer="杨静")
+        listed = weekly_service.get_list(self.db, {"week_start": "2026-12-14", "limit": 20}, viewer="杨静", manager_view=True)
         self.assertEqual(len(listed["items"]), 1)
         item = listed["items"][0]
         self.assertEqual(item["other_component"], "AA氨基酸")
@@ -6228,9 +6233,10 @@ class LnpPermissionTests(DbTestCase):
         }
         pages = {f"molecular.page.{module}" for module in routes}
         edits = {f"molecular.{module}.edit" for module in routes}
-        manager = {"molecular.lnp.manage"}
-        header_ops = {
-            "qc/import", "yield/calculate", "yield/checkout", "checkout", "return/confirm", "return/confirm-batch",
+        manager = {
+            "molecular.lnp_order.manage",
+            "molecular.mrna_library.manage",
+            "molecular.lnp_weekly.manage",
         }
         # 记日期和从免疫方案带出只给管理人、总管理。编辑权和超管都不行。
         manager_only = {("lnp_order", "stamp"), ("lnp_order", "pull")}
@@ -6239,11 +6245,11 @@ class LnpPermissionTests(DbTestCase):
             ("edit-only", self._make_client(edits), set()),
             ("manage-only", self._make_client(manager), set()),
             ("page-and-manage", self._make_client(pages | manager), set(routes)),
-            ("total-admin", self._make_client(pages, job_no="BJ1404"), set(routes)),
+            ("total-admin", self._make_client(pages | {"molecular.total_admin"}), set(routes)),
             ("superuser", self._make_client(set(), is_superuser=True), set(routes)),
-            ("weekly-delete-only", self._make_client(pages | {"molecular.lnp_weekly.manage"}), set()),
-            ("order-manage", self._make_client(pages | {"molecular.lnp_order.manage"}), set()),
-            ("mrna-manage", self._make_client(pages | {"molecular.mrna_library.manage"}), set()),
+            ("weekly-manage", self._make_client(pages | {"molecular.lnp_weekly.manage"}), {"lnp_weekly"}),
+            ("order-manage", self._make_client(pages | {"molecular.lnp_order.manage"}), {"lnp_order"}),
+            ("mrna-manage", self._make_client(pages | {"molecular.mrna_library.manage"}), {"mrna_library"}),
         ]
         actors.extend(
             (f"edit-{module}", self._make_client(pages | {f"molecular.{module}.edit"}), {module})
@@ -6255,11 +6261,7 @@ class LnpPermissionTests(DbTestCase):
                 for name, client, writable in actors:
                     with self.subTest(path=path, actor=name), patch.object(service, handler, return_value={}) as write:
                         resp = client.post(path, **kwargs)
-                        allowed = module in writable or (
-                            name == "weekly-delete-only"
-                            and module == "lnp_weekly"
-                            and suffix in header_ops
-                        )
+                        allowed = module in writable
                         if (module, suffix) in manager_only:
                             allowed = name in {"page-and-manage", "total-admin", "order-manage"}
                         if allowed:
@@ -6343,7 +6345,7 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(missing_remark.status_code, 422)
         self.db.refresh(weekly)
         self.assertIsNone(weekly.remark)
-        manager = self._make_client({"molecular.page.lnp_weekly", "molecular.lnp.manage"})
+        manager = self._make_client({"molecular.page.lnp_weekly", "molecular.lnp_weekly.manage"})
         remarked = manager.post("/api/molecular-cell/lnp-weekly/remark", json={
             "id": weekly.id, "remark": "第一行\n第二行", "status": "已确认", "concentration": "9",
         })
@@ -6450,7 +6452,7 @@ class LnpPermissionTests(DbTestCase):
         self.assertIsNone(weekly.concentration)
         self.assertEqual(other.status, "待确认")
         self.assertEqual(other.owner_name, "李婉绮")
-        yang = self._make_client({"molecular.page.lnp_weekly"}, display_name="杨静")
+        yang = self._make_client({"molecular.page.lnp_weekly", "molecular.total_admin"}, display_name="杨静")
         hidden = yang.post("/api/molecular-cell/lnp-weekly/list", json={"week_start": "2026-12-07", "limit": 50})
         self.assertEqual(hidden.status_code, 200, hidden.text)
         hidden_body = hidden.json()["data"]
@@ -6507,23 +6509,27 @@ class LnpPermissionTests(DbTestCase):
         denied = page.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
         self.assertEqual(denied.status_code, 403, denied.text)
         self.assertIn("没有权限驳回", denied.json()["message"])
-        manager = self._make_client(pages | {"molecular.lnp.manage"}, job_no="BJ0289")
-        denied_manager = manager.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
+        order_manager = self._make_client(pages | {"molecular.lnp_order.manage"})
+        denied_manager = order_manager.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
         self.assertEqual(denied_manager.status_code, 403, denied_manager.text)
-        weekly_manager = self._make_client(pages | {"molecular.lnp_weekly.manage"}, job_no="BJ9999")
-        denied_weekly = weekly_manager.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
-        self.assertEqual(denied_weekly.status_code, 403, denied_weekly.text)
-        superuser = self._make_client(pages, is_superuser=True, job_no="BJ0001")
+        editor = self._make_client(pages | {"molecular.lnp_weekly.edit"})
+        denied_editor = editor.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
+        self.assertEqual(denied_editor.status_code, 403, denied_editor.text)
+        superuser = self._make_client(pages, is_superuser=True)
         denied_super = superuser.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
         self.assertEqual(denied_super.status_code, 403, denied_super.text)
-        no_page = self._make_client(set(), job_no="BJ1308")
+        no_page = self._make_client({"molecular.lnp_weekly.reject"})
         self.assertEqual(no_page.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[2].id}).status_code, 403)
         self.db.expire_all()
         self.assertEqual(self.db.get(MolecularLnpWeekly, targets[0].id).status, "已确认")
         self.assertEqual(self.db.get(MolecularLnpWeekly, targets[0].id).concentration, "10")
 
-        for job_no, row in (("BJ1404", targets[0]), ("BJ2300", targets[1]), ("BJ1308", targets[2])):
-            client = self._make_client(pages, job_no=job_no)
+        for extra, row in (
+            ({"molecular.total_admin"}, targets[0]),
+            ({"molecular.lnp_weekly.manage"}, targets[1]),
+            ({"molecular.lnp_weekly.reject"}, targets[2]),
+        ):
+            client = self._make_client(pages | extra)
             rejected = client.post("/api/molecular-cell/lnp-weekly/reject", json={"id": row.id})
             self.assertEqual(rejected.status_code, 200, rejected.text)
             body = rejected.json()["data"]
@@ -6534,7 +6540,7 @@ class LnpPermissionTests(DbTestCase):
             self.assertEqual(body["concentration"], "10")
             self.assertEqual(body["qc_concentration"], "8")
             self.assertEqual(body["single_amount"], "12")
-        li = self._make_client(pages, job_no="BJ1308")
+        li = self._make_client(pages | {"molecular.lnp_weekly.reject"})
         still_there = li.post("/api/molecular-cell/lnp-weekly/delete", json={"id": targets[2].id})
         self.assertEqual(still_there.status_code, 403, still_there.text)
         early = li.post("/api/molecular-cell/lnp-weekly/reject", json={"id": pending.id})
@@ -6599,7 +6605,7 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(blocked.status_code, 403, blocked.text)
         self.assertIsNotNone(self.db.get(MolecularLnpOrder, order.id))
 
-        manager = self._make_client(pages | {"molecular.lnp.manage"})
+        manager = self._make_client(pages | {"molecular.lnp_order.manage", "molecular.lnp_weekly.manage"})
         removed = manager.post("/api/molecular-cell/lnp-order/delete", json={"id": order.id})
         self.assertEqual(removed.status_code, 200, removed.text)
         self.assertEqual(removed.json()["data"]["id"], order.id)
@@ -6618,7 +6624,7 @@ class LnpPermissionTests(DbTestCase):
         self.assertIsNotNone(self.db.get(MolecularLnpOrder, kept_order.id))
         self.assertEqual(self.db.get(MolecularLnpWeekly, confirmed.id).status, "已确认")
 
-        yang = self._make_client(pages, job_no="BJ1404")
+        yang = self._make_client(pages | {"molecular.total_admin"})
         dropped_confirmed = yang.post("/api/molecular-cell/lnp-weekly/delete", json={"id": confirmed.id})
         self.assertEqual(dropped_confirmed.status_code, 200, dropped_confirmed.text)
         self.db.expire_all()
@@ -6626,7 +6632,7 @@ class LnpPermissionTests(DbTestCase):
         self.assertIsNotNone(self.db.get(MolecularLnpOrder, kept_order.id))
         self.assertIsNotNone(self.db.get(MolecularMrnaStock, stock.id))
 
-    def test_weekly_manage_code_only_opens_weekly_delete(self):
+    def test_weekly_manage_code_only_opens_weekly_page_manage(self):
         registered = PERMISSIONS["molecular.lnp_weekly.manage"]
         self.assertEqual(registered.name, "每周需求推送管理人")
         self.assertEqual(registered.parent_code, "molecular.page.lnp_weekly")
@@ -6636,30 +6642,25 @@ class LnpPermissionTests(DbTestCase):
             if isinstance(dep.dependency, PermissionRequirement) and dep.dependency.holder_only
         ]
         self.assertEqual(len(holders), 1)
-        self.assertEqual(holders[0].codes, ("molecular.lnp.manage", "molecular.lnp_weekly.manage"))
+        self.assertEqual(holders[0].codes, ("molecular.lnp_weekly.manage",))
         self.assertTrue(holders[0].include_total_admin)
 
         holder = holders[0]
         holder(_user({"molecular.lnp_weekly.manage"}))
-        holder(_user({"molecular.lnp.manage"}))
-        holder(_user(set(), job_no="BJ1404"))
+        holder(_user({"molecular.total_admin"}))
         for blocked in (
             _user({"molecular.page.lnp_weekly"}),
             _user({"molecular.lnp_weekly.manage"}, is_superuser=True),
-            _user({"molecular.lnp.manage"}, is_superuser=True),
+            _user({"molecular.lnp_order.manage"}),
         ):
             with self.assertRaises(HTTPException) as caught:
                 holder(blocked)
             self.assertEqual(caught.exception.status_code, 403)
 
         weekly_only = _user({"molecular.lnp_weekly.manage"})
-        self.assertFalse(can_manage(weekly_only, "lnp_weekly"))
+        self.assertTrue(can_manage(weekly_only, "lnp_weekly"))
         self.assertFalse(can_manage(weekly_only, "lnp_order"))
         self.assertFalse(can_manage(weekly_only, "mrna_library"))
-        shared = _user({"molecular.lnp.manage"})
-        self.assertTrue(can_manage(shared, "lnp_weekly"))
-        self.assertTrue(can_manage(shared, "lnp_order"))
-        self.assertTrue(can_manage(shared, "mrna_library"))
 
     def test_weekly_manage_code_deletes_only_the_weekly_row(self):
         pages = {
@@ -6700,9 +6701,9 @@ class LnpPermissionTests(DbTestCase):
         remarked = weekly_only.post("/api/molecular-cell/lnp-weekly/remark", json={
             "id": pending.id, "remark": "改备注",
         })
-        self.assertEqual(remarked.status_code, 403, remarked.text)
+        self.assertEqual(remarked.status_code, 200, remarked.text)
         self.db.expire_all()
-        self.assertEqual(self.db.get(MolecularLnpWeekly, pending.id).remark, "原备注")
+        self.assertEqual(self.db.get(MolecularLnpWeekly, pending.id).remark, "改备注")
         self.assertIsNotNone(self.db.get(MolecularLnpOrder, order.id))
         self.assertIsNotNone(self.db.get(MolecularMrnaStock, stock.id))
 
@@ -6743,7 +6744,7 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(denied.status_code, 403, denied.text)
         self.assertIsNotNone(self.db.get(MolecularMrnaStock, first["id"]))
 
-        manager = self._make_client(pages | {"molecular.lnp.manage"})
+        manager = self._make_client(pages | {"molecular.mrna_library.manage"})
         refused = manager.post("/api/molecular-cell/mrna-library/delete", json={"id": blocked["id"]})
         self.assertEqual(refused.status_code, 409, refused.text)
         self.assertIn("出库记录", refused.json()["message"])
@@ -6815,8 +6816,7 @@ class LnpPermissionTests(DbTestCase):
 
         editor = self._make_client(pages | {"molecular.lnp_order.edit"})
         order_only = self._make_client(pages | {"molecular.lnp_order.manage"})
-        shared = self._make_client(pages | {"molecular.lnp.manage"})
-        yang = self._make_client(pages, job_no="BJ1404")
+        yang = self._make_client(pages | {"molecular.total_admin"})
         superuser = self._make_client(
             pages | {"molecular.lnp_order.manage", "molecular.mrna_library.manage"},
             is_superuser=True,
@@ -6845,15 +6845,15 @@ class LnpPermissionTests(DbTestCase):
         self.db.expire_all()
         self.assertEqual(self.db.get(MolecularLnpOrder, denied_order.id).remark, "原备注")
         self.assertEqual(self.db.get(MolecularLnpOrder, denied_order.id).project_code, "P-DENY")
-        blocked_save = order_only.post("/api/molecular-cell/lnp-order/save", json={
-            "id": denied_order.id, "project_code": "新下单码", "remark": "新码备注",
+        kept_remark = order_only.post("/api/molecular-cell/lnp-order/save", json={
+            "id": denied_order.id, "remark": "管理人可改",
         })
-        self.assertEqual(blocked_save.status_code, 403, blocked_save.text)
+        self.assertEqual(kept_remark.status_code, 200, kept_remark.text)
+        self.assertEqual(kept_remark.json()["data"]["remark"], "管理人可改")
         self.db.expire_all()
         self.assertEqual(self.db.get(MolecularLnpOrder, denied_order.id).project_code, "P-DENY")
-        self.assertEqual(self.db.get(MolecularLnpOrder, denied_order.id).remark, "原备注")
 
-        for client, row in ((order_only, allowed_orders[0]), (shared, allowed_orders[1]), (yang, allowed_orders[2])):
+        for client, row in ((order_only, allowed_orders[0]), (yang, allowed_orders[1])):
             pulled = client.post("/api/molecular-cell/lnp-order/pull")
             self.assertEqual(pulled.status_code, 200, pulled.text)
             for action, field in zip(actions, fields):
@@ -6866,12 +6866,6 @@ class LnpPermissionTests(DbTestCase):
             self.assertIsNotNone(saved.build_finished_on)
             self.assertIsNotNone(saved.linear_started_on)
             self.assertIsNotNone(saved.linear_finished_on)
-
-        kept_remark = shared.post("/api/molecular-cell/lnp-order/save", json={
-            "id": denied_order.id, "remark": "管理人可改",
-        })
-        self.assertEqual(kept_remark.status_code, 200, kept_remark.text)
-        self.assertEqual(kept_remark.json()["data"]["remark"], "管理人可改")
 
         mrna_only = self._make_client(pages | {"molecular.mrna_library.manage"})
         for path, row_id in (
@@ -6904,8 +6898,7 @@ class LnpPermissionTests(DbTestCase):
         unread_service.remember_new(self.db, "lnp_order", denied_order.id)
         unread_service.remember_new(self.db, "mrna_library", kept_stock.id)
         self.db.commit()
-        self.assertEqual(unread_service.counts(self.db, _user(pages | {"molecular.lnp_order.manage"})), {})
         self.assertEqual(unread_service.counts(self.db, _user(pages | {"molecular.mrna_library.manage"})), {})
-        shared_counts = unread_service.counts(self.db, _user(pages | {"molecular.lnp.manage"}))
-        self.assertEqual(shared_counts.get("lnp_order"), 1)
-        self.assertNotIn("mrna_library", shared_counts)
+        order_counts = unread_service.counts(self.db, _user(pages | {"molecular.lnp_order.manage"}))
+        self.assertEqual(order_counts.get("lnp_order"), 1)
+        self.assertNotIn("mrna_library", order_counts)

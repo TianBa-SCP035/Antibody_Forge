@@ -18,7 +18,7 @@ router = APIRouter()
 PAGE_PERMISSION = "molecular.page.lnp_weekly"
 EDIT_PERMISSION = "molecular.lnp_weekly.edit"
 CONFIRM_PERMISSION = "molecular.lnp_weekly.confirm"
-# 每周删除，以及页头得率、回库、批量上传。备注和未读仍只认 molecular.lnp.manage。不进角色包。
+REJECT_PERMISSION = "molecular.lnp_weekly.reject"
 WEEKLY_MANAGE = "molecular.lnp_weekly.manage"
 
 
@@ -32,8 +32,8 @@ def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) ->
 
 
 def _can_header_ops(context: UserContext) -> bool:
-    """页头得率、回库、批量上传。编辑和 LNP 管理人沿用原写入；每周管理人只开这几项。"""
-    return _can_write(context) or context.holds(WEEKLY_MANAGE)
+    """页头得率、回库、批量上传。编辑或每周管理人可操作。"""
+    return _can_write(context)
 
 
 def _require_header_ops(context: UserContext = Depends(get_user_context)) -> None:
@@ -108,7 +108,11 @@ def list_rows(
     context: UserContext = Depends(get_user_context),
 ) -> dict:
     return success(service.get_list(
-        db, data.model_dump() if data else {}, viewer=_viewer_name(current_user), refresh=_can_write(context),
+        db,
+        data.model_dump() if data else {},
+        viewer=_viewer_name(current_user),
+        refresh=_can_write(context),
+        manager_view=can_manage(context, "lnp_weekly"),
     ))
 
 
@@ -212,7 +216,7 @@ def checkout_selected(
     "/delete",
     dependencies=[
         require(PAGE_PERMISSION),
-        require_holder("molecular.lnp.manage", WEEKLY_MANAGE),
+        require_holder(WEEKLY_MANAGE),
         audit_quiet("删除每周LNP需求", "lnp_weekly"),
     ],
 )
@@ -228,7 +232,11 @@ def reject_row(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.reject_row(db, data.id, job_no=context.job_no))
+    return success(service.reject_row(
+        db,
+        data.id,
+        can_reject=service.can_reject_weekly(context),
+    ))
 
 
 @router.post("/confirm", dependencies=[require(CONFIRM_PERMISSION, audit="确认每周LNP需求")])

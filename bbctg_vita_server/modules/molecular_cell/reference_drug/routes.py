@@ -12,6 +12,7 @@ from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import can_manage, require_module_manage, touches_manage
 from modules.molecular_cell.order_list_headers import ColumnValuesRequest
+from modules.molecular_cell.permissions import TOTAL_ADMIN_PERMISSION
 from modules.molecular_cell.reference_drug import service
 from utils.excel import xlsx_response
 from utils.uploads import read_limited, upload_filename
@@ -83,13 +84,15 @@ def save_row(
         require_module_manage(context, "reference_drug")
     if data.id is None or set(payload) - {"id", "_expected", *_MANAGE_KEYS, "remark"}:
         context.require(EDIT_PERMISSION)
+    can_edit = context.allows(EDIT_PERMISSION)
     result = service.save(
         db,
         payload,
         ordered_by=actor_name(current_user),
-        can_edit=context.allows(EDIT_PERMISSION),
+        can_edit=can_edit,
         can_manage_time=manages,
         can_manage_remark=manages,
+        can_edit_order=can_edit and manages,
     )
     if managed:
         forget_now(db, "reference_drug", [result.get("id")])
@@ -118,13 +121,15 @@ def batch_save_rows(
         require_module_manage(context, "reference_drug")
     if any(set(item) - {"id", "_expected", *_BATCH_MANAGE_KEYS, "remark"} for item in items):
         context.require(EDIT_PERMISSION)
+    can_edit = context.allows(EDIT_PERMISSION)
     result = service.batch_save(
         db,
         items,
         ordered_by=actor_name(current_user),
-        can_edit=context.allows(EDIT_PERMISSION),
+        can_edit=can_edit,
         can_manage_time=manages,
         can_manage_remark=manages,
+        can_edit_order=can_edit and manages,
         commit=False,
     )
     if managed_ids:
@@ -133,7 +138,7 @@ def batch_save_rows(
     return success(result)
 
 
-@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="对照药结题")])
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="对照药结题")])
 def conclude_row(
     data: ConcludeRequest,
     db: Session = Depends(get_db),
@@ -145,7 +150,7 @@ def conclude_row(
     return success(result)
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="删除对照药合成")])
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="删除对照药合成")])
 def delete_row(
     data: ConcludeRequest,
     db: Session = Depends(get_db),

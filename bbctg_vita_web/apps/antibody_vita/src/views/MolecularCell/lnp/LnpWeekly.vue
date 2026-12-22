@@ -486,7 +486,9 @@ import {
   saveLnpWeeklyRemark,
   LNP_WEEKLY_CONFIRM,
   LNP_WEEKLY_EDIT,
+  LNP_WEEKLY_MANAGE,
   LNP_WEEKLY_PAGE,
+  LNP_WEEKLY_REJECT,
 } from '#/api/molecularLnpWeekly'
 import {
   WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
@@ -514,7 +516,6 @@ const HEADER_COLUMNS = {
   species: { label: '种属', type: 'text' },
   owner_name: { label: '项目负责人', type: 'text', top: { query: 'owner_name', viaHeader: true } },
 }
-const WEEKLY_REJECT_JOBS = new Set(['BJ1404', 'BJ2300', 'BJ1308'])
 
 function handoverFileName(copyOnly) {
   const day = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10).replace(/-/g, '')
@@ -629,7 +630,7 @@ export default {
     },
     canEdit() {
       const info = this.userInfo
-      return this.canView && (hasAccessCode(info, LNP_WEEKLY_EDIT) || canManageModule(info, 'molecular.lnp.manage'))
+      return this.canView && (hasAccessCode(info, LNP_WEEKLY_EDIT) || canManageModule(info, LNP_WEEKLY_MANAGE))
     },
     canConfirm() {
       return hasAccessCode(this.userInfo, LNP_WEEKLY_CONFIRM)
@@ -645,18 +646,17 @@ export default {
         && this.preview.preview_token && this.previewRows.length && !this.previewLoading && !this.confirming && !this.loading)
     },
     canManage() {
-      // 删除，以及页头得率计算、回库、批量上传。超管不算；总管理工号 BJ1404 算。
-      return canHold(this.userInfo, 'molecular.lnp.manage', 'molecular.lnp_weekly.manage')
+      // 删除，以及页头得率计算、回库、批量上传。超管不算；总管理权限放行。
+      return canManageModule(this.userInfo, LNP_WEEKLY_MANAGE)
     },
     canRunHeaderOps() {
       return this.canEdit || this.canManage
     },
     canEditRemark() {
-      return canManageModule(this.userInfo, 'molecular.lnp.manage')
+      return canManageModule(this.userInfo, LNP_WEEKLY_MANAGE)
     },
     canReject() {
-      const job = String(this.userInfo.jobNo || this.userInfo.job_no || '').trim()
-      return WEEKLY_REJECT_JOBS.has(job)
+      return canHold(this.userInfo, LNP_WEEKLY_MANAGE, LNP_WEEKLY_REJECT)
     },
     ownsEditing() {
       return this.ownsRow(this.editingRow)

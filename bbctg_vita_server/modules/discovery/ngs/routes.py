@@ -14,7 +14,7 @@ from modules.discovery.ngs import service
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.library_orders.service import bound_closed_library
 from modules.molecular_cell.module_manage import library_manage_scope, require_module_manage
-from modules.molecular_cell.permissions import library_type_scope
+from modules.molecular_cell.permissions import LIBRARY_MANAGE_TYPE_PERMISSIONS, TOTAL_ADMIN_PERMISSION, library_type_scope
 from utils.excel import xlsx_response
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 from utils.model_fields import fields_request_model
@@ -26,7 +26,8 @@ LIBRARY_HANDOFF_PERMISSIONS = (
     EDIT_PERMISSION,
     "molecular.library.edit",
     "molecular.library.manage",
-    "molecular.library.manage_type.phage_display",
+    TOTAL_ADMIN_PERMISSION,
+    *LIBRARY_MANAGE_TYPE_PERMISSIONS,
 )
 
 

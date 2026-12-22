@@ -5,7 +5,7 @@ import itertools
 
 from sqlalchemy import select
 
-from models.system import SysUser
+from models.system import SysRole, SysUser, SysUserPermissionOverride, SysUserRole
 from modules.system import employee_sync
 from support import DbTestCase, FakeSourceDb
 
@@ -449,3 +449,51 @@ class EmployeeSyncTests(DbTestCase):
         users = self._all_users()
         self.assertEqual(len(users), 1)
         self.assertEqual(users[0].department, "旧部门")
+
+    def test_resignation_revokes_roles_and_permission_overrides(self):
+        for model in (SysRole, SysUserRole, SysUserPermissionOverride):
+            model.__table__.create(self.db.get_bind(), checkfirst=True)
+        resigned_user = SysUser(
+            username="13800000088",
+            openid="openid-resign",
+            job_no="E088",
+            display_name="离职员工",
+            employment_status="active",
+            status="active",
+        )
+        active_user = SysUser(
+            username="13800000099",
+            openid="openid-active",
+            job_no="E099",
+            display_name="在职员工",
+            employment_status="active",
+            status="active",
+        )
+        role = SysRole(code="base_viewer", name="基础访客", status="active")
+        self.db.add_all([resigned_user, active_user, role])
+        self.db.flush()
+        self.db.add_all([
+            SysUserRole(user_id=resigned_user.id, role_id=role.id),
+            SysUserRole(user_id=active_user.id, role_id=role.id),
+            SysUserPermissionOverride(user_id=resigned_user.id, permission_code="serum.page.list", effect="allow"),
+            SysUserPermissionOverride(user_id=active_user.id, permission_code="serum.page.list", effect="allow"),
+        ])
+        self.db.commit()
+
+        source_db = FakeSourceDb([
+            self._row(openid="openid-resign", job_no="E088", display_name="离职员工", leave_date=date(2026, 12, 1)),
+            self._row(openid="openid-active", job_no="E099", display_name="在职员工", leave_date=None),
+        ])
+        result = employee_sync.sync_employee_profiles(self.db, source_db)
+
+        self.assertEqual(result["disabled_on_resignation"], 1)
+        self.assertEqual(result["revoked_permissions_on_resignation"], 1)
+        self.assertEqual(
+            list(self.db.scalars(select(SysUserRole.user_id)).all()),
+            [active_user.id],
+        )
+        self.assertEqual(
+            list(self.db.scalars(select(SysUserPermissionOverride.user_id)).all()),
+            [active_user.id],
+        )
+

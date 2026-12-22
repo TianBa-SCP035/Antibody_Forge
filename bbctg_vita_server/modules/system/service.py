@@ -24,7 +24,7 @@ from models.system import (
 )
 from modules.auth.permissions import build_user_context, get_role_permissions
 from modules.auth.security import hash_password
-from modules.registry import PERMISSION_INDEX, RESOURCE_LABELS
+from modules.registry import BUNDLE_FORBIDDEN_CODES, PERMISSION_INDEX, RESOURCE_LABELS
 from utils.filter_values import filter_terms, like_contains, like_literal, restrict
 
 # 与操作日志表格「操作」列的显示名一致。搜索显示名时要能命中原始动作。
@@ -93,7 +93,7 @@ def list_users(
     admin_user_ids = (
         select(SysUserRole.user_id)
         .join(SysRole, SysRole.id == SysUserRole.role_id)
-        .where(SysRole.name.like("%管理员%"))
+        .where(or_(SysRole.code.like("%\\_admin", escape="\\"), SysRole.name.like("%管理员%")))
     )
     admin_terms = set(filter_terms(has_admin_role))
     if admin_terms == {"yes"}:
@@ -374,6 +374,12 @@ def list_permission_bundles(db: Session) -> list[dict[str, Any]]:
 
 
 def save_permission_bundle(db: Session, data: dict[str, Any]) -> int:
+    permission_codes = [str(code) for code in data.get("permission_codes") or [] if code]
+    _ensure_permission_codes_exist(permission_codes)
+    forbidden = sorted(set(permission_codes) & BUNDLE_FORBIDDEN_CODES)
+    if forbidden:
+        raise ValueError(f"高敏或总管理个人权限禁止放入共享权限包: {', '.join(forbidden)}")
+
     bundle_id = data.get("id")
     if bundle_id:
         bundle = db.get(SysPermissionBundle, int(bundle_id))
@@ -395,8 +401,6 @@ def save_permission_bundle(db: Session, data: dict[str, Any]) -> int:
         raise ValueError("请选择所属模块")
     db.flush()
 
-    permission_codes = [str(code) for code in data.get("permission_codes") or [] if code]
-    _ensure_permission_codes_exist(permission_codes)
     _replace_bundle_permissions(db, bundle.code, permission_codes)
     db.commit()
     return bundle.id

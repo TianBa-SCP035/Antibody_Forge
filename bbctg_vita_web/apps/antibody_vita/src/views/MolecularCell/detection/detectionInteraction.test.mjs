@@ -1597,7 +1597,7 @@ test('检测结果excel只在整屏交接时生成，列表两种视图都能下
 test('产物详情读取和回写等待长过板多时的解密解析', () => {
   const source = readFileSync(new URL('../../../api/molecularDetection.ts', import.meta.url), 'utf8')
   assert.match(source, /const PRODUCT_TIMEOUT = 120_000/)
-  assert.match(source, /fetchDetectionProduct\(id: number\) \{\n  return requestClient\.post\(`\$\{BASE\}\/product`, \{ id \}, \{ timeout: PRODUCT_TIMEOUT, \.\.\.skipGlobalErrorHandler \}\)/)
+  assert.match(source, /fetchDetectionProduct\(id: number\) \{\r?\n  return requestClient\.post\(`\$\{BASE\}\/product`, \{ id \}, \{ timeout: PRODUCT_TIMEOUT, \.\.\.skipGlobalErrorHandler \}\)/)
   assert.match(source, /saveDetectionProduct[\s\S]*timeout: PRODUCT_TIMEOUT/)
   assert.match(source, /saveDetectionWellOverrides[\s\S]*timeout: PRODUCT_TIMEOUT/)
   assert.match(source, /saveDetectionWellTotal[\s\S]*timeout: PRODUCT_TIMEOUT/)

@@ -3,6 +3,8 @@ import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 export const DETECTION_PAGE = 'molecular.page.detection_synthesis';
 export const DETECTION_EDIT = 'molecular.detection_synthesis.edit';
 export const DETECTION_STATUS_EDIT = 'molecular.detection_synthesis.status_edit';
+export const DETECTION_HANDOFF = 'molecular.detection_synthesis.handoff';
+export const DETECTION_MANAGE = 'molecular.detection_synthesis.manage';
 
 const BASE = '/molecular-cell/detection-synthesis';
 const SAVE_TIMEOUT = 5000;

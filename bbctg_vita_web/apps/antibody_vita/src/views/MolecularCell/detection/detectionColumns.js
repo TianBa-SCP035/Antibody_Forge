@@ -6,32 +6,29 @@ import {
   sheetColumns,
   workbenchColumns,
 } from '#/components/workbench/fieldSchema'
+import { canHold, canManageModule, canReviewAsHolder } from '#/utils/molecularManage'
 
 export const DETECTION_VIEW_PREFS_KEY = 'detectionSynthesisWorkbench.v1'
+const DETECTION_STATUS_EDIT = 'molecular.detection_synthesis.status_edit'
+const DETECTION_HANDOFF = 'molecular.detection_synthesis.handoff'
+const DETECTION_MANAGE = 'molecular.detection_synthesis.manage'
 
 // 检测单手选这三档。检测与合成的结题、送测中、可合成、已合成、已完成由按钮、日期和测序文件带出。
 export const MANUAL_PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成']
 export const DISPLAY_STATUS_OPTIONS = ['待检测', '检测中', '结题', '检测完成', '送测中', '可合成', '已合成', '已完成']
 export const PROGRESS_OPTIONS = MANUAL_PROGRESS_OPTIONS
 export const SCREEN_PROGRESS_OPTIONS = MANUAL_PROGRESS_OPTIONS
-export const SCREEN_OPERATOR_JOBS = ['BJ1275', 'BJ2831']
-export const LIST_HANDOFF_JOBS = ['BJ1404', 'BJ0289', 'BJ2383', 'BJ3149']
-export const LIST_DELETE_JOBS = ['BJ1404', 'BJ0289']
-
-export function jobNoOf(userInfo) {
-  return String(userInfo?.jobNo || userInfo?.job_no || '').trim()
-}
 
 export function isDetectionScreenOperator(userInfo) {
-  return SCREEN_OPERATOR_JOBS.includes(jobNoOf(userInfo))
+  return canReviewAsHolder(userInfo, DETECTION_STATUS_EDIT)
 }
 
 export function isDetectionListHandoff(userInfo) {
-  return LIST_HANDOFF_JOBS.includes(jobNoOf(userInfo))
+  return canHold(userInfo, DETECTION_HANDOFF, DETECTION_MANAGE)
 }
 
 export function isDetectionListDelete(userInfo) {
-  return LIST_DELETE_JOBS.includes(jobNoOf(userInfo))
+  return canManageModule(userInfo, DETECTION_MANAGE)
 }
 
 export function displayedStatus(row) {

@@ -22,6 +22,7 @@ from modules.molecular_cell.module_manage import (
 from modules.molecular_cell.library_orders.service import bound_closed_library
 from modules.molecular_cell.permissions import library_type_scope
 from modules.molecular_cell.transfection import proteins, service
+from modules.molecular_cell.permissions import LIBRARY_MANAGE_TYPE_PERMISSIONS, TOTAL_ADMIN_PERMISSION, library_type_scope
 from modules.system.audit_routes import audit_quiet
 from utils.excel import xlsx_response
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
@@ -33,7 +34,13 @@ EDIT_PERMISSION = "molecular.transfection.edit"
 MANAGE_PERMISSION = "molecular.transfection.manage"
 LIBRARY_MANAGE_PERMISSION = "molecular.library.manage"
 # 文库构建页面上把单细胞孔板交接过来。能点的是文库模块管理人；编辑码只留在依赖里，处理前仍要管理人。
-LIBRARY_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "molecular.library.edit", LIBRARY_MANAGE_PERMISSION)
+LIBRARY_HANDOFF_PERMISSIONS = (
+    EDIT_PERMISSION,
+    "molecular.library.edit",
+    LIBRARY_MANAGE_PERMISSION,
+    TOTAL_ADMIN_PERMISSION,
+    *LIBRARY_MANAGE_TYPE_PERMISSIONS,
+)
 _SCHEDULE_KEYS = ("transfected_on", "finished_on")
 
 
@@ -152,7 +159,7 @@ def _manage_fields_only(payload: dict) -> bool:
     return (set(payload) - {"id", "_expected"}) <= {*_SCHEDULE_KEYS, "remark"}
 
 
-@router.post("/save", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="保存转染工单")])
+@router.post("/save", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="保存转染工单")])
 def save_order(
     data: OrderSaveRequest,
     db: Session = Depends(get_db),
@@ -178,7 +185,7 @@ def save_order(
     return success(result)
 
 
-@router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="批量保存转染工单")])
+@router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="批量保存转染工单")])
 def batch_save_orders(
     data: OrderBatchSaveRequest,
     db: Session = Depends(get_db),
@@ -199,7 +206,7 @@ def batch_save_orders(
     return success(result)
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="删除转染工单")])
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="删除转染工单")])
 def delete_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
@@ -234,7 +241,7 @@ def handoff_library(
     return success(result)
 
 
-@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="转染工单结题")])
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="转染工单结题")])
 def conclude_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
@@ -246,7 +253,7 @@ def conclude_order(
     return success(result)
 
 
-@router.post("/handoff_detection", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="交接转染工单至检测与合成")])
+@router.post("/handoff_detection", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="交接转染工单至检测与合成")])
 def handoff_detection(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
@@ -259,7 +266,7 @@ def handoff_detection(
     return success(result)
 
 
-@router.post("/handoff_synthesis", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="交接转染工单至合成与验证")])
+@router.post("/handoff_synthesis", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="交接转染工单至合成与验证")])
 def handoff_synthesis(
     data: HandoffSynthesisRequest,
     db: Session = Depends(get_db),

@@ -1785,7 +1785,7 @@ class DetectionSynthesisTests(DbTestCase):
         made = self._one()
         page = _user({"molecular.page.detection_synthesis"})
         status = _user({"molecular.detection_synthesis.status_edit"})
-        named_status = _user({"molecular.detection_synthesis.status_edit"}, job_no="BJ2831")
+        total_admin_no_status = _user({"molecular.total_admin", "molecular.detection_synthesis.edit"})
         edit = _user({"molecular.detection_synthesis.edit"})
         save_req = _requirement("/save")
         with self.assertRaises(HTTPException):
@@ -1815,11 +1815,12 @@ class DetectionSynthesisTests(DbTestCase):
                 SimpleNamespace(display_name="测试员", username="tester"),
                 status,
             )
+        handoff_user = _user({"molecular.page.detection_synthesis", "molecular.detection_synthesis.handoff"})
         with self.assertRaises(ForbiddenError):
             routes.save_order(
                 routes.SaveRequest.model_validate({"id": made.id, "source_status": "检测中"}),
                 self.db,
-                status,
+                total_admin_no_status,
             )
         with self.assertRaises(ForbiddenError):
             routes.save_order(
@@ -1830,7 +1831,7 @@ class DetectionSynthesisTests(DbTestCase):
         saved = routes.save_order(
             routes.SaveRequest.model_validate({"id": made.id, "source_status": "检测中"}),
             self.db,
-            named_status,
+            status,
         )
         self.assertEqual(saved["data"]["source_status"], "检测中")
         self.assertEqual(saved["data"]["status"], detection.STATUS_OPEN)
@@ -1840,7 +1841,7 @@ class DetectionSynthesisTests(DbTestCase):
                     "id": made.id, "source_status": "已送测", "remark": "不行",
                 }),
                 self.db,
-                named_status,
+                status,
             )
         self.db.refresh(made)
         self.assertEqual(made.source_status, "检测中")
@@ -1855,7 +1856,7 @@ class DetectionSynthesisTests(DbTestCase):
         self.db.refresh(made)
         self.assertIsNone(made.remark)
         self.assertIsNone(made.species)
-        yang = _user({"molecular.detection_synthesis.edit"}, job_no="BJ1404")
+        yang = _user({"molecular.detection_synthesis.edit", "molecular.total_admin"})
         remarked = routes.save_order(
             routes.SaveRequest.model_validate({"id": made.id, "remark": "只改备注", "species": "人"}),
             self.db,
@@ -1872,25 +1873,35 @@ class DetectionSynthesisTests(DbTestCase):
         )
         self.assertEqual(species_only["data"]["species"], "猴")
         self.assertEqual(species_only["data"]["remark"], "只改备注")
-        named_screen = _user({"molecular.page.detection_synthesis"}, job_no="BJ1275")
         detection.save(self.db, {"id": made.id, "source_status": "检测完成"})
         concluded = routes.conclude_order(
             routes.ConcludeRequest(id=made.id, from_workbench=True),
             self.db,
-            named_screen,
+            status,
         )
         self.assertEqual(concluded["data"]["status"], detection.STATUS_CLOSED)
         self.assertEqual(concluded["data"]["screen_status"], "检测完成")
         with self.assertRaisesRegex(ValueError, "不能再改进度"):
             detection.save(self.db, {"id": made.id, "source_status": "检测中"})
+        extra = self._pcr(project_code="P-HANDOFF")
+        made2 = self.db.scalar(select(MolecularDetectionOrder).where(
+            MolecularDetectionOrder.source_transfection_id == extra["id"]
+        ))
+        detection.save(self.db, {"id": made2.id, "source_status": "检测完成"})
+        concluded_list = routes.conclude_order(
+            routes.ConcludeRequest(id=made2.id, from_workbench=False),
+            self.db,
+            handoff_user,
+        )
+        self.assertEqual(concluded_list["data"]["status"], detection.STATUS_CLOSED)
 
     def test_product_writes_follow_screen_jobs_not_edit_code(self):
         self._pcr()
         made = self._one()
         page = _user({"molecular.page.detection_synthesis"})
-        edit = _user({"molecular.detection_synthesis.edit"}, job_no="BJ1404")
-        named = _user({"molecular.page.detection_synthesis"}, job_no="BJ2831")
-        other_named = _user({"molecular.detection_synthesis.edit"}, job_no="BJ1275")
+        edit = _user({"molecular.detection_synthesis.edit", "molecular.total_admin"})
+        named = _user({"molecular.page.detection_synthesis", "molecular.detection_synthesis.status_edit"})
+        other_named = _user({"molecular.detection_synthesis.edit", "molecular.detection_synthesis.status_edit"})
         payload = routes.ProductSaveRequest(id=made.id, targets=[], controls=[], elisa=[])
         with self.assertRaises(ForbiddenError):
             routes.save_product(payload, self.db, page)
@@ -2085,7 +2096,7 @@ class DetectionSynthesisTests(DbTestCase):
                 named_only = _user({"molecular.page.detection_synthesis"}, name=" 杨静 ")
                 with self.assertRaises(ForbiddenError):
                     routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, named_only)
-                yang = _user({"molecular.page.detection_synthesis"}, name=" 杨静 ", job_no="BJ1404")
+                yang = _user({"molecular.page.detection_synthesis", "molecular.total_admin"}, name=" 杨静 ")
                 deleted = routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, yang)
                 self.assertEqual(deleted["data"]["id"], row.id)
                 self.assertIsNone(self.db.get(MolecularDetectionOrder, row.id))
@@ -2331,8 +2342,8 @@ class DetectionSynthesisTests(DbTestCase):
                 "molecular.detection_synthesis.status_edit",
             ),
         )
-        _requirement("/product/save")(_user({"molecular.detection_synthesis.status_edit"}, job_no="BJ2831"))
-        _requirement("/product/save")(_user({"molecular.page.detection_synthesis"}, job_no="BJ2831"))
+        _requirement("/product/save")(_user({"molecular.detection_synthesis.status_edit"}))
+        _requirement("/product/save")(_user({"molecular.page.detection_synthesis"}))
         for path in ("/product/elisa/{plate_id}/file", "/product/facs/{file_id}"):
             self.assertIn("discovery.page.workbench", _requirement(path).codes)
 
@@ -2568,7 +2579,7 @@ class DetectionSynthesisTests(DbTestCase):
                         elisa=[{"id": plate_id, "qr_code": "仍在"}],
                     ),
                     self.db,
-                    _user({"molecular.page.detection_synthesis"}, job_no="BJ1275"),
+                    _user({"molecular.page.detection_synthesis", "molecular.detection_synthesis.status_edit"}),
                 )
                 self.assertEqual(untouched["data"]["elisa"][0]["well_total"], 80)
                 self.assertEqual(untouched["data"]["elisa"][0]["qr_code"], "仍在")
@@ -2750,7 +2761,7 @@ class DetectionSynthesisTests(DbTestCase):
                         elisa=[{"id": plate_id, "qr_code": "仍在"}],
                     ),
                     self.db,
-                    _user({"molecular.page.detection_synthesis"}, job_no="BJ1275"),
+                    _user({"molecular.page.detection_synthesis", "molecular.detection_synthesis.status_edit"}),
                 )
                 self.assertEqual(untouched["data"]["elisa"][0]["detect_target"], "CD71")
                 again = product.save_detect_target(
@@ -2782,7 +2793,7 @@ class DetectionSaveTests(DbTestCase):
                 source_transfection_order_id=f"T-{key}", source_status=detection.PROGRESS_AWAIT,
             ))
         self.db.commit()
-        self.context = _user({routes.EDIT_PERMISSION}, job_no="BJ1275")
+        self.context = _user({routes.EDIT_PERMISSION, routes.STATUS_PERMISSION})
         app = FastAPI()
         setup_exception_handlers(app)
         app.include_router(routes.router)
@@ -2866,7 +2877,7 @@ class DetectionSaveTests(DbTestCase):
                 self.assertIsNone(row.remark)
 
     def test_status_and_manager_saves_keep_their_scope_with_expected(self):
-        self.context = _user({routes.STATUS_PERMISSION}, job_no="BJ2831")
+        self.context = _user({routes.STATUS_PERMISSION})
         progress = self.client.post("/batch_save", json={"items": [
             {"id": 1, "source_status": "检测中", "_expected": {"source_status": detection.PROGRESS_AWAIT}},
         ]})

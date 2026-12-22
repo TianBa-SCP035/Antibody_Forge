@@ -38,6 +38,8 @@ from modules.molecular_cell.permissions import (
     CHECKOUT_REVIEW_PERMISSION,
     INBOUND_MANAGE_PERMISSION,
     INBOUND_READ,
+    LIBRARY_MANAGE_TYPE_PERMISSIONS,
+    TOTAL_ADMIN_PERMISSION,
     checkout_review_closed_access,
     closed_library_access,
     inbound_record_closed_access,
@@ -54,12 +56,12 @@ router = APIRouter()
 PAGE_PERMISSION = "molecular.page.library"
 EDIT_PERMISSION = "molecular.library.edit"
 MANAGE_PERMISSION = "molecular.library.manage"
-PHAGE_MANAGE_PERMISSION = "molecular.library.manage_type.phage_display"
+TYPE_MANAGE_PERMISSIONS = tuple(LIBRARY_MANAGE_TYPE_PERMISSIONS)
 DETAIL_PERMISSION = "molecular.page.library_detail"
 FILE_PERMISSION = "molecular.library.file.manage"
 QC_CONCLUSION_FIELDS = {"qc_result", "qc_owner", "qc_on", "qc_note"}
 HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.workbench.edit")
-NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit", MANAGE_PERMISSION, PHAGE_MANAGE_PERMISSION)
+NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit", MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, *TYPE_MANAGE_PERMISSIONS)
 
 
 def _type_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
@@ -499,7 +501,7 @@ def handoff(
 
 
 @router.post("/handoff_phage", dependencies=[
-    require(MANAGE_PERMISSION, PHAGE_MANAGE_PERMISSION, audit="噬菌体展示交接至噬菌体文库构建数据"),
+    require(MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, *TYPE_MANAGE_PERMISSIONS, audit="噬菌体展示交接至噬菌体文库构建数据"),
 ])
 def handoff_phage(
     data: OrderIdRequest,
@@ -514,7 +516,7 @@ def handoff_phage(
     ))
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, PHAGE_MANAGE_PERMISSION, audit="删除文库构建工单")])
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, *TYPE_MANAGE_PERMISSIONS, audit="删除文库构建工单")])
 def delete_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),

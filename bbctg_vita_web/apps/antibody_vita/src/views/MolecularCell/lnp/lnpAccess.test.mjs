@@ -15,8 +15,9 @@ import { canHold, canManageModule } from '../../../utils/molecularManage.ts'
 import { WORKBENCH_COLUMNS } from './lnpOrderColumns.js'
 
 const source = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
-const manage = 'molecular.lnp.manage'
+const totalAdmin = 'molecular.total_admin'
 const confirm = 'molecular.lnp_weekly.confirm'
+const reject = 'molecular.lnp_weekly.reject'
 // 只加载 Excel 方法，隔离浏览器样式、生命周期和网络依赖。
 const excel = source('../../../components/workbench/workbenchExcelMixin.js')
 const workbenchExcelMixin = runInNewContext(`({${excel.slice(excel.indexOf('  methods: {'))})`)
@@ -83,35 +84,43 @@ async function display(vm, row) {
   return { html: await renderToString(app), buttons, controls }
 }
 
-test('普通编辑须本页查看码加本页编辑码或模块管理；独立权限不相互授予', () => {
-  for (const { view, edit, create } of [order, stock, weekly]) {
+test('普通编辑须本页查看码加本页编辑码或本页管理码；独立权限不相互授予', () => {
+  for (const { view, edit, manageCode, create } of [
+    { ...order, manageCode: 'molecular.lnp_order.manage' },
+    { ...stock, manageCode: 'molecular.mrna_library.manage' },
+    { ...weekly, manageCode: 'molecular.lnp_weekly.manage' },
+  ]) {
     const otherEdits = [order.edit, stock.edit, weekly.edit].filter((code) => code !== edit)
-    for (const codes of [[], [view], [edit], [manage], [view, ...otherEdits], [view, confirm, 'molecular.lnp_weekly.manage', 'molecular.mrna.checkout.review']]) {
+    const otherManages = ['molecular.lnp_order.manage', 'molecular.mrna_library.manage', 'molecular.lnp_weekly.manage'].filter((code) => code !== manageCode)
+    for (const codes of [[], [view], [edit], [manageCode], [view, ...otherEdits], [view, confirm, ...otherManages, 'molecular.mrna.checkout.review']]) {
       assert.equal(create(codes).canEdit, false, `${view}: ${codes}`)
     }
-    assert.equal(create([view, manage]).canEdit, true)
+    assert.equal(create([view, manageCode]).canEdit, true)
+    assert.equal(create([view, totalAdmin]).canEdit, true)
     assert.equal(create([view, edit]).canEdit, true)
     assert.equal(create([view, edit]).canManage, false)
-    const admin = create([view, edit, manage], {}, { isSuperuser: true })
+    const admin = create([view, edit, manageCode, totalAdmin], {}, { isSuperuser: true })
     assert.equal(admin.canEdit, true)
     assert.equal(admin.canManage, false)
   }
   assert.equal(weekly.create([weekly.view, 'molecular.lnp_weekly.manage']).canManage, true)
   assert.equal(weekly.create([weekly.view, weekly.edit]).canConfirm, false)
   assert.equal(weekly.create([weekly.view, weekly.edit]).canReject, false)
+  assert.equal(weekly.create([weekly.view, reject]).canReject, true)
+  assert.equal(weekly.create([weekly.view, 'molecular.lnp_weekly.manage']).canReject, true)
+  assert.equal(weekly.create([weekly.view, totalAdmin]).canReject, true)
+  assert.equal(weekly.create([weekly.view, reject, totalAdmin], {}, { isSuperuser: true }).canReject, false)
   const orderOnly = order.create([order.view, 'molecular.lnp_order.manage'])
-  assert.equal(orderOnly.canEdit, false)
-  assert.equal(orderOnly.canManage, false)
+  assert.equal(orderOnly.canEdit, true)
+  assert.equal(orderOnly.canManage, true)
   assert.equal(orderOnly.canRecord, true)
-  const shared = order.create([order.view, manage])
-  assert.equal(shared.canRecord, true)
-  assert.equal(shared.canEdit, true)
-  assert.equal(order.create([order.view], {}, { jobNo: 'BJ1404' }).canRecord, true)
+  assert.equal(order.create([order.view, totalAdmin]).canRecord, true)
+  assert.equal(order.create([order.view], {}, { jobNo: 'BJ1404' }).canRecord, false)
   assert.equal(order.create([order.view, 'molecular.lnp_order.manage'], {}, { isSuperuser: true }).canRecord, false)
   const stockOnly = stock.create([stock.view, 'molecular.mrna_library.manage'])
-  assert.equal(stockOnly.canEdit, false)
+  assert.equal(stockOnly.canEdit, true)
   assert.equal(stockOnly.canManage, true)
-  assert.equal(stockOnly.canManageRemark, false)
+  assert.equal(stockOnly.canManageRemark, true)
   assert.equal(stock.create([stock.view, stock.edit]).canManage, false)
 })
 
@@ -154,10 +163,8 @@ test('下单只读显示日期、类型和状态；编辑可改类型和状态�
   assert.deepEqual(calls, [])
 
   for (const [name, codes, info, editable] of [
-    ['manager', [order.view, 'molecular.lnp.manage'], {}, true],
-    ['BJ1404', [order.view], { jobNo: 'BJ1404' }, true],
-    ['job_no', [order.view], { job_no: 'BJ1404' }, true],
-    ['order-manage', [order.view, 'molecular.lnp_order.manage'], {}, false],
+    ['order-manage', [order.view, 'molecular.lnp_order.manage'], {}, true],
+    ['total-admin', [order.view, totalAdmin], {}, true],
   ]) {
     const allowed = order.create(codes, services, info)
     const shown = await display(allowed, row)
@@ -174,7 +181,7 @@ test('下单只读显示日期、类型和状态；编辑可改类型和状态�
   }
 
   const superuser = order.create(
-    [order.view, order.edit, 'molecular.lnp.manage', 'molecular.lnp_order.manage'],
+    [order.view, order.edit, totalAdmin, 'molecular.lnp_order.manage'],
     services,
     { isSuperuser: true, jobNo: 'BJ0001' },
   )
@@ -186,7 +193,7 @@ test('下单只读显示日期、类型和状态；编辑可改类型和状态�
   await superuser.stamp(row, 'build_finish')
   assert.deepEqual(calls, [])
 
-  const manager = order.create([order.view, 'molecular.lnp.manage'], services)
+  const manager = order.create([order.view, totalAdmin], services)
   manager.applyOrder(row)
   manager.refreshAfterSave = (...keys) => keys
   assert.deepEqual(await manager.stamp(row, 'build_finish'), ['build_finished_on', 'status'])
@@ -644,7 +651,7 @@ test('每周页头得率回库和批量上传只给管理人和杨静工号，�
   assert.ok(!write.buttons.includes('删除') && !write.buttons.includes('驳回'))
 
   const superuser = weekly.create(
-    [weekly.view, weekly.edit, 'molecular.lnp.manage', 'molecular.lnp_weekly.manage'],
+    [weekly.view, weekly.edit, totalAdmin, 'molecular.lnp_weekly.manage'],
     {},
     { isSuperuser: true, jobNo: 'BJ0001' },
   )
@@ -658,10 +665,8 @@ test('每周页头得率回库和批量上传只给管理人和杨静工号，�
     fetchLnpWeeklyReturns: () => ({ items: [row] }),
   }
   for (const [name, codes, info] of [
-    ['lnp.manage', [weekly.view, 'molecular.lnp.manage'], {}],
     ['lnp_weekly.manage', [weekly.view, 'molecular.lnp_weekly.manage'], { jobNo: 'BJ9999' }],
-    ['BJ1404', [weekly.view], { jobNo: 'BJ1404', realName: '别人' }],
-    ['job_no', [weekly.view], { job_no: 'BJ1404' }],
+    ['total_admin', [weekly.view, totalAdmin], { realName: '别人' }],
   ]) {
     const allowed = weekly.create(codes, opener, info)
     allowed.weekStart = vm.weekStart
@@ -673,7 +678,7 @@ test('每周页头得率回库和批量上传只给管理人和杨静工号，�
     assert.match(shown.html, /批量上传按「日期 \+ 项目编号 \+ 靶点 \+ 种属」唯一匹配回填质控，空单元格不覆盖/)
     await allowed.runYield()
   }
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 2)
 
   const reviewer = weekly.create([weekly.view, confirm], {}, { realName: '乙' })
   assert.equal(reviewer.canEdit, false)

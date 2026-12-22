@@ -119,12 +119,13 @@ test('对照药工作台轻列表和 Excel 不同时出现，抽屉仍用长文�
   assert.ok(SHEET_COLUMNS.filter((column) => ['antibody_name', 'heavy_chain_seq', 'remark'].includes(column.key)).every((column) => column.edit === 'textarea' && column.wrap))
 })
 
-test('对照药提交带主键和旧值，下单人还要原名单，管理人只能单改备注', async () => {
+test('对照药提交带主键和旧值，下单人需编辑加管理人，管理人只能单改备注', async () => {
   for (const [edit, manage, realName, expected] of [
     [false, false, '杨静', []],
     [false, true, '杨静', ['remark']],
     [true, false, '测试员', ['project_level', 'target_name']],
-    [true, false, '王雅洁', ['project_level', 'target_name', 'ordered_by']],
+    [true, false, '王雅洁', ['project_level', 'target_name']],
+    [true, true, '王雅洁', ['project_level', 'target_name', 'ordered_by', 'remark']],
   ]) {
     const saved = []
     const page = createPage({

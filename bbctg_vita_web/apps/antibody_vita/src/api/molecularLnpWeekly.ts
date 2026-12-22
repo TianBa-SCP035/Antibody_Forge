@@ -3,6 +3,8 @@ import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 export const LNP_WEEKLY_PAGE = 'molecular.page.lnp_weekly';
 export const LNP_WEEKLY_EDIT = 'molecular.lnp_weekly.edit';
 export const LNP_WEEKLY_CONFIRM = 'molecular.lnp_weekly.confirm';
+export const LNP_WEEKLY_REJECT = 'molecular.lnp_weekly.reject';
+export const LNP_WEEKLY_MANAGE = 'molecular.lnp_weekly.manage';
 
 const BASE = '/molecular-cell/lnp-weekly';
 const SAVE_TIMEOUT = 20000;

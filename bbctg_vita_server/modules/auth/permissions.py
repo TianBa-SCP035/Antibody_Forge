@@ -21,7 +21,7 @@ from models.system import (
 from modules.auth.dependencies import get_current_user
 from modules.registry import (
     EXPLICIT_PERMISSION_CODES,
-    HOLDER_ADMIN_JOBS,
+    HOLDER_ADMIN_PERMISSIONS,
     PERMISSION_INDEX,
     PERMISSIONS,
     SUPERUSER_DENIABLE_CODES,
@@ -48,11 +48,16 @@ class UserContext:
 
     def holds(self, *codes: str, include_total_admin: bool = True) -> bool:
         """管理人和审核人检查：超管全码不算实际持有，模块总管理仅在明确允许时兜底。"""
-        if not self.is_superuser and not set(codes).isdisjoint(self.permissions):
+        if self.is_superuser:
+            return False
+        if not set(codes).isdisjoint(self.permissions):
             return True
-        job = (self.job_no or "").strip()
-        return bool(include_total_admin and job) and any(
-            HOLDER_ADMIN_JOBS.get(PERMISSION_INDEX[code][0].module) == job for code in codes
+        if not include_total_admin:
+            return False
+        return any(
+            (admin_code := HOLDER_ADMIN_PERMISSIONS.get(PERMISSION_INDEX[code][0].module)) is not None
+            and admin_code in self.permissions
+            for code in codes
         )
 
     def can_view_managed(self, *codes: str) -> bool:

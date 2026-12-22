@@ -456,7 +456,6 @@ function emptySummary() {
 }
 const PROJECT_STATUSES = ['可补挑的都补完', '不可补挑', '可补未挑', '可补已挑未出结果', '已上机未挑选']
 const HANDLER_OPTIONS = ['张琳', '汪梦俊', '苏正凤', '纪鑫']
-const HANDLER_ERROR = '处理人只能选张琳、汪梦俊、苏正凤、纪鑫'
 export default {
   name: 'PackageStats',
   mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin],
@@ -629,6 +628,9 @@ export default {
     },
     onPageLoaded(data) {
       this.loadFailed = false
+      if (Array.isArray(data?.handlers) && data.handlers.length) {
+        this.handlerOptions = data.handlers
+      }
       this.summary = { ...emptySummary(), ...data?.summary }
       this.closeRuns()
       for (const { one_run_info: info } of this.list) {
@@ -741,8 +743,8 @@ export default {
       return Number.isSafeInteger(value) && value >= 0 ? '' : '请填写非负整数'
     },
     rejectHandler(handler) {
-      if (!handler || HANDLER_OPTIONS.includes(handler)) return false
-      ElMessage.warning(HANDLER_ERROR)
+      if (!handler || this.handlerOptions.includes(handler)) return false
+      ElMessage.warning(`处理人只能选${this.handlerOptions.join('、')}`)
       return true
     },
     edit(row) {

@@ -6,7 +6,7 @@
 
 权限采用 **RBAC + 权限包 + 个人覆盖**，与 `sys_user` 上的部门/组别等组织字段**解耦**。
 
-`require`、`require_managed_view` 和 `require_holder` 共用权限码登记与审计校验。普通权限用 `UserContext.allows()`；管理台查询、预览和导出用 `can_view_managed()`，允许超管查看。管理人操作用 `holds()`，总管理工号只在 `HOLDER_ADMIN_JOBS` 登记的模块内生效；审核动作指定 `include_total_admin=False`，必须实际持有审核码。首页快捷入口、登录起始页与侧栏均用 `routeAccessRoles` 构造菜单身份，工号标记不作为可分配的权限码。
+`require`、`require_managed_view` 和 `require_holder` 共用权限码登记与审计校验。普通权限用 `UserContext.allows()`；管理台查询、预览和导出用 `can_view_managed()`，允许超管查看。管理人操作用 `holds()`，总管理权限码只在 `HOLDER_ADMIN_PERMISSIONS` 登记的模块（`molecular` 对应 `molecular.total_admin`）内生效；审核动作与检测整屏操作指定 `include_total_admin=False`，必须实际持有对应权限码。首页快捷入口、登录起始页与侧栏均用 `routeAccessRoles` 构造菜单身份。
 
 入库记录和出库审核的菜单、入口和未读查询沿用对应页面的查看条件，不依赖旧页面码。只读用户、仅持审核码的用户和超管不因可见获得管理人角标。父菜单只汇总当前可见的子菜单，切换账号后重新计算。LNP 父菜单合计抗原下单和每周需求，不计入 mRNA 库。
 
@@ -141,7 +141,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.ngs.edit` | action | NGS测序编辑：新建、保存、删除、送合成；也可从文库构建交接 |
 | `discovery.page.package_stats` | page | 分包统计。有这个码能看见并打开页面、拉列表，也能看和下载材料信息 |
 | `discovery.package_stats.edit` | action | 编辑分包统计的预期包数、课题状态、PM 反馈（催加急、没有功能抗体需要开免疫、处理人；处理人可在列表格子里下拉）以及单行刷新（同时须具 `discovery.page.package_stats`）。也能上传、删除材料信息。页面不改负责人 |
-| `discovery.package_stats.feedback` | action | 填写分包统计PM反馈。只登记，不进角色包。须同时具 `discovery.page.package_stats`。只能改催加急、没有功能抗体需要开免疫、处理人；处理人可在列表格子里下拉，只许张琳、汪梦俊、苏正凤、纪鑫，可清空。也能上传、删除材料信息。不能改预期包数、课题状态、负责人，不能单行刷新。已有 `discovery.package_stats.edit` 的人行为不变 |
+| `discovery.package_stats.feedback` | action | 填写分包统计PM反馈。只登记，不进默认只读包。须同时具 `discovery.page.package_stats`。只能改催加急、没有功能抗体需要开免疫、处理人；处理人可在列表格子里下拉（候选动态取持有 `discovery.package_stats.edit` 的在职账号，空库回退默认名单），可清空。也能上传、删除材料信息。不能改预期包数、课题状态、负责人，不能单行刷新。已有 `discovery.package_stats.edit` 的人行为不变 |
 | `discovery.package_stats.material` | action | 上传分包统计材料信息。只登记，不进角色包。须同时具 `discovery.page.package_stats`。只能上传、删除材料信息，不能填催加急、没有功能抗体需要开免疫、处理人，不能改预期、课题状态，不能单行刷新 |
 | `discovery.page.affinity_detection` | page | 查看亲和力检测列表和排班，加密下载订单附件、实验结果。以下三项操作均须同时具备此权限 |
 | `discovery.affinity_detection.create` | action | 新增亲和力检测订单，随单提交订单附件 |
@@ -167,59 +167,63 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.page.library` | page | 文库构建列表与字典查询 |
 | `molecular.library.edit` | action | 文库工单新建、保存、取消、Excel、一键入库及申请冻存细胞出库。删除和交接要 `molecular.library.manage`（或按类型的管理人码） |
 | `molecular.library.phage_ngs.sample` | action | 无 `molecular.library.type.phage_ngs` 时可新建噬菌体 NGS，并只读写样品 12 项（逐格必填，新建默认抗体发现与噬菌体质粒）。不进角色包 |
-| `molecular.library.manage` | action | 文库构建模块管理人：删除、备注、把单细胞孔板交到转染、单行/一键交 NGS。不进角色包，不授予。没有按类型管理人码时，范围跟类型码走 |
-| `molecular.library.manage_type.phage_display` | action | 只管理噬菌体展示（删除、交接、备注仅落在噬菌体展示）。文库构建侧栏不显示未读。不进角色包。查看和普通工单编辑仍按类型码走，不影响其他已授权类型的普通内容编辑。总管理杨静不按这个码收窄 |
+| `molecular.total_admin` | action | 分子与细胞总管理人：持有者在 `molecular` 模块内具备各子模块管理人权限及红点角标（审核等显式设置 `include_total_admin=False` 的动作除外）；超管不自动继承，禁止放入共享权限包 |
+| `molecular.library.manage` | action | 文库构建模块管理人：删除、备注、把单细胞孔板交到转染、单行/一键交 NGS。不进角色包。没有按类型管理人码时，范围跟类型码走 |
+| `molecular.library.manage_type.plate_single_cell` | action | 只管理单细胞孔板（删除、交接转染、备注仅落在单细胞孔板）。不进角色包，总管理 `molecular.total_admin` 不按这个码收窄 |
+| `molecular.library.manage_type.phage_display` | action | 只管理噬菌体展示（删除、交接、备注仅落在噬菌体展示）。文库构建侧栏不显示未读。不进角色包。查看和普通工单编辑仍按类型码走，不影响其他已授权类型的普通内容编辑。总管理 `molecular.total_admin` 不按这个码收窄 |
 | `molecular.library_inbound.view` | action | 查看 NGS 入库记录与图片，遵守原有数据范围，不可传图、删单张图和删除入库记录 |
-| `molecular.cell_checkout.view` | action | 查看、导出细胞出库记录和预览质控图，不含冻存位置。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 仍按文库工号名单，只有查看码看不到名单外的这四类申请 |
+| `molecular.cell_checkout.view` | action | 查看、导出细胞出库记录和预览质控图，不含冻存位置。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 按 `molecular.library.closed_types.*` 控制，只有查看码看不到未授权的这四类申请 |
 | `molecular.mrna.checkout.view` | action | 查看、导出 mRNA 出库记录，单独持有不含库位置 |
-| `molecular.library_inbound.manage` | action | 入库记录查看、传图、删单张图和删除入库记录；总管理工号 BJ1404 同权。超管仅凭身份只能查看 |
-| `molecular.cell_checkout.manage` | action | 出库审核两个分区都能查看、导出；总管理工号 BJ1404 及超管也可查看、导出。在出库审核页还能看见混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建不因此放开。审核仍只认各自实持的审核码；细胞冻存位置只给超管或细胞审核人 |
-| `molecular.page.cell_checkout` | page | 不再打开出库审核菜单或列表 |
-| `molecular.library.cell_checkout.review` | action | 库管出库审核与质控：审核出库申请、保存出库细胞质控与图片，以及发现工作台留存细胞直接出库。在出库审核页还能看见并审核混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建不因此放开。细胞出库审核码不在 molecular_admin 里，只认个人特批和持有人 |
-| `molecular.library.type.plate_single_cell` | data | 限定单细胞孔板：配了其中几种的人只能看、改这些类型（改仍需编辑或质检权限），一个都没配的不限；七种都配上则一张工单都看不到，页面仍可进，出库审核不收窄 |
+| `molecular.library_inbound.manage` | action | 入库记录查看、传图、删单张图和删除入库记录；总管理 `molecular.total_admin` 同权。超管仅凭身份只能查看 |
+| `molecular.cell_checkout.manage` | action | 出库审核两个分区都能查看、导出；总管理 `molecular.total_admin` 及超管也可查看、导出。在出库审核页还能看见混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建不因此放开。审核仍只认各自实持的审核码；细胞冻存位置只给超管或细胞审核人 |
+| `molecular.library.cell_checkout.review` | action | 库管出库审核与质控：审核出库申请、保存出库细胞质控与图片，以及发现工作台留存细胞直接出库。在出库审核页还能看见并审核混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建不因此放开。只认实持该审核码的持有人 |
+| `molecular.library.type.all` | data | 全部建库类型（不限范围）：与任意单项 `molecular.library.type.*` 多角色叠加时保持全类型不收窄 |
+| `molecular.library.type.plate_single_cell` | data | 限定单细胞孔板：配了其中几种的人只能看、改这些类型（改仍需编辑或质检权限），多个类型码正向取并集；一个都没配或持有 `molecular.library.type.all` 的不限 |
 | `molecular.library.type.pooled_bcr` | data | 限定混管 H/K/L：规则同上，多个类型权限点一起配时范围取并集 |
 | `molecular.library.type.pooled_barcode` | data | 限定混管 Barcode：规则同上 |
 | `molecular.library.type.peripheral_blood_bcr` | data | 限定外周血 BCR：规则同上 |
 | `molecular.library.type.plasma_ngs` | data | 限定浆细胞 NGS：规则同上 |
 | `molecular.library.type.phage_display` | data | 限定噬菌体展示：规则同上 |
-| `molecular.library.type.phage_ngs` | data | 限定噬菌体 NGS：规则同上。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 不靠这些类型码放开，按工号写死：BJ1404、BJ1405 可改，BJ1113、BJ1275 只看。出库审核页另给出库管理人或细胞审核人看这四类申请，不改这份工号名单 |
+| `molecular.library.type.phage_ngs` | data | 限定噬菌体 NGS：规则同上 |
+| `molecular.library.closed_types.view` | data | 查看四类保密文库（混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite）；禁止放入共享权限包，仅限个人特批 |
+| `molecular.library.closed_types.edit` | data | 编辑与交接四类保密文库（含浆细胞其他样品类型）；禁止放入共享权限包，仅限个人特批 |
 | `molecular.page.library_detail` | page | 质控详情、文件列表与下载 |
 | `molecular.library.file.manage` | action | 质检文件，以及质检结论、质检人、质检日期、质检说明 |
 | `molecular.page.primer` | page | 引物库 |
 | `molecular.primer.edit` | action | 新增、修改、停用、改系列、改方向和批量导入引物。删除要 `molecular.primer.manage` |
-| `molecular.primer.manage` | action | 引物库模块管理人：删除。不进角色包，不授予 |
+| `molecular.primer.manage` | action | 引物库模块管理人：删除。不进角色包 |
 | `molecular.page.transfection` | page | 转染与表达和转染表查询 |
 | `molecular.transfection.edit` | action | 转染工单新建、编辑，导入和删除蛋白清单。转染日期、完成日期、删除、结题、交接要 `molecular.transfection.manage`。文库单交过来要 `molecular.library.manage` |
 | `molecular.page.detection_synthesis` | page | 检测与合成查询、测序文件下载、产物实验详情查看和结果下载。发现工作台页面码也能看某一张检测单整屏详情和产物实验详情并下载 ELISA / FACS，不能打开检测列表。整屏不展示手填和测序文件 |
-| `molecular.transfection.manage` | action | 转染与表达模块管理人：开始、结束、删除、结题、交接。不进角色包，不授予 |
-| `molecular.detection_synthesis.edit` | action | 普通字段、测序文件及产物详情编辑，不含管理备注。改进度还要是苏正凤或郑海含 |
-| `molecular.detection_synthesis.status_edit` | action | 只改检测与合成的进度。还要是苏正凤或郑海含。不进角色和权限包 |
-| `molecular.detection_synthesis.manage` | action | 检测与合成模块管理人：开始、结束、备注。结题、交接、删除不看这个码。不进角色包，不授予 |
+| `molecular.transfection.manage` | action | 转染与表达模块管理人：开始、结束、删除、结题、交接。不进角色包 |
+| `molecular.detection_synthesis.edit` | action | 普通字段与测序文件编辑，不含管理备注 |
+| `molecular.detection_synthesis.status_edit` | action | 实持该码可改检测单进度（待检测/检测中/检测完成）、整屏检测单结题/交接及产物实验详情操作。总管理不自动继承 |
+| `molecular.detection_synthesis.handoff` | action | 检测与合成列表结题与交接（`molecular.detection_synthesis.manage` 或 `molecular.total_admin` 同样可操作） |
+| `molecular.detection_synthesis.manage` | action | 检测与合成模块管理人：开始、结束、备注、列表结题/交接与删除。不进角色包 |
 | `molecular.page.group_a` | page | A组抗体改造查询、策略表格下载 |
 | `molecular.group_a.edit` | action | 新建、改手填字段、上传策略表格。须有页面码和此码或原模块管理能力；不自动授予 |
-| `molecular.group_a.manage` | action | A组抗体改造模块管理人：开始、结束、直接结题、交到质粒转染。不进角色包，不授予 |
-| `molecular.group_a.handoff` | action | 旧的结题和交质粒码。这两项已改由 `molecular.group_a.manage` 控制 |
-| `molecular.group_a.place_from_synthesis` | action | 合成与验证里把改造单下到 A组。不进角色权限包 |
+| `molecular.group_a.manage` | action | A组抗体改造模块管理人：开始、结束、直接结题、删除、交到质粒转染。不进角色包 |
+| `molecular.group_a.place_from_synthesis` | action | 合成与验证里把改造单下到 A组 |
 | `molecular.page.group_b` | page | B组抗原细胞系质粒构建查询，不含编辑 |
 | `molecular.group_b.edit` | action | 手工新建、修改普通字段。不授予管理动作和管理备注权限 |
-| `molecular.group_b.manage` | action | B组构建模块管理人：开始、结束、结题、删除。不进角色包，不授予 |
+| `molecular.group_b.manage` | action | B组构建模块管理人：开始、结束、结题、删除。不进角色包 |
 | `molecular.page.reference_drug` | page | 对照药合成查询、下载六列模板、下载勾选行 |
-| `molecular.reference_drug.edit` | action | 下单、按模板上传、编辑普通字段。下单人另有限制，备注和管理操作仍按模块管理权限判断 |
-| `molecular.reference_drug.manage` | action | 对照药合成模块管理人：开始、结束、结题、删除。不进角色包，不授予 |
-| `molecular.lnp.manage` | action | LNP-mRNA抗原制备模块管理人，三页仍都能管。不是每周需求确认码。这三页还没有开始、结束、交接。下单的带出、四个日期和删除，以及 mRNA 库删除，仍认这个码。每周删除还认 `molecular.lnp_weekly.manage`。备注和未读只认这个码和工号 BJ1404。不进角色包，不授予 |
-| `molecular.lnp_order.manage` | action | 抗原 LNP 下单管理人。可从免疫方案带出，可点构建开始、构建结束、线性开始、线性结束，可删这一张下单。不能改备注，不进未读，不能代替编辑去保存。不管 mRNA 库和每周。不进角色包，不授予 |
-| `molecular.mrna_library.manage` | action | mRNA 库管理人。可删一条库存。不能删下单和每周，不能改备注，不进未读，不能代替编辑去做入库、保存、出库和质控。不进角色包，不授予 |
-| `molecular.lnp_weekly.manage` | action | 每周需求推送管理人。可删每周需求这一行，并可使用页头得率计算、回库、批量上传。不能代替编辑去做重新生成和正式导出。不管下单和 mRNA 库，不改备注，不进未读。不进角色包，不授予 |
+| `molecular.reference_drug.edit` | action | 下单、按模板上传、编辑普通字段。修改下单人需同时具备本模块管理能力（`molecular.reference_drug.manage` 或 `molecular.total_admin`） |
+| `molecular.reference_drug.manage` | action | 对照药合成模块管理人：开始、结束、结题、删除、备注；配合 `edit` 可改下单人。不进角色包 |
+| `molecular.lnp_order.manage` | action | 抗原 LNP 下单管理人：从免疫方案带出、四个进度日期、备注、未读角标及删除本页下单。不进角色包 |
+| `molecular.mrna_library.manage` | action | mRNA 库管理人：备注及删除库存记录。不进角色包 |
+| `molecular.lnp_weekly.manage` | action | 每周需求推送管理人：已确认汇总进度视图、备注、未读角标、驳回、删除及页头得率计算/回库/批量上传。不进角色包 |
+| `molecular.lnp_weekly.reject` | action | 驳回每周 LNP 已确认需求（退回待确认，不含删除、备注与管理角标） |
 | `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单查询 |
-| `molecular.lnp_order.edit` | action | 新建、修改；需本页访问权限，原 LNP 管理能力可代替编辑码。记日期和从免疫方案带出不认这个码 |
+| `molecular.lnp_order.edit` | action | 新建、修改；需本页访问权限，本页管理能力可代替编辑码。记日期和从免疫方案带出不认这个码 |
 | `molecular.page.mrna_library` | page | mRNA 库查询、下载模板；不含审核 |
-| `molecular.mrna_library.edit` | action | 入库、修改、申请出库、上传质控图；需本页访问权限，原 LNP 管理能力可代替编辑码。删除不认这个码 |
+| `molecular.mrna_library.edit` | action | 入库、修改、申请出库、上传质控图；需本页访问权限，本页管理能力可代替编辑码。删除不认这个码 |
 | `molecular.mrna.checkout.review` | action | 进入出库审核页的 mRNA 块（列出、导出、通过、驳回），不授予细胞块列表、导出、质控和图片权限。不进默认角色权限包 |
 | `molecular.page.lnp_weekly` | page | 查看当周清单、下载副本；不登记导出。页头不提供查看公式和回库预览 |
-| `molecular.lnp_weekly.edit` | action | 生成和刷新、正式导出、批量上传、计算、申请出库、确认回库；需本页访问权限，原 LNP 管理能力可代替编辑码。页头的得率计算、回库、批量上传不单靠这个码显示。每周管理人不能代替这个码去做重新生成和正式导出 |
-| `molecular.lnp_weekly.confirm` | action | 免疫实验员确认当周 LNP 需求，确认后不可改。不进角色权限包 |
+| `molecular.lnp_weekly.edit` | action | 生成和刷新、正式导出、批量上传、计算、申请出库、确认回库；需本页访问权限，本页管理能力可代替编辑码。页头的得率计算、回库、批量上传不单靠这个码显示 |
+| `molecular.lnp_weekly.confirm` | action | 免疫实验员确认当周 LNP 需求，确认后不可改 |
 
-各模块的开始、结束、删除、交接只给上表里的模块管理人，以及总管理杨静（工号 BJ1404，不再另给一条模块管理人码）。编辑码点不了这些按钮。这些管理人码不进角色包，也不在这里授予。
+各模块的开始、结束、删除、交接只给上表里的模块管理人，以及分子总管理（`molecular.total_admin`）。编辑码点不了这些按钮。这些管理人码不进共享角色包。
 
 未读记在 `molecular_menu_pending`，只给该模块管理人和杨静，编辑和查看不显示，0 不显示。打开列表 `POST /api/molecular-cell/menu-unread/view` 仍是 `audit_quiet`，不清数字。登记和清理均按菜单、单据种类、单据 ID 匹配，同一事务重复登记只记一次。引物库、文库构建、转染与表达、检测与合成、mRNA 库不返回未读。每周需求只把已确认且 `exported_on` 为空的行算进角标，正式导出写下首次日期时清掉这一行，下载副本不清，已经导出的旧行靠计数条件排除。NGS 入库记录按 `batch_key` 去重，同一批算 1；该库批次已有图片的行不计入，这一批还有没图的未清行时数字不减完；删图不把未读加回来。批次为空、仅含空格或找不到关联入库记录时逐行计数。出库审核里 mRNA 已通过不计入，细胞须已通过且申请单整批质控图都在才不计入。LNP 下单点了构建开始不计入，状态是有质粒的点了线性开始才不计入。已经满足条件的旧行靠计数排除。
 

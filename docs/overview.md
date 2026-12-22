@@ -51,8 +51,8 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 抗体检测 · 流式待检测 | `/discovery/flow-pending` | `/api/discovery/synthesis-progress` | 在合成与验证页内切换，可直接返回。共用工单、权限和菜单开关，独立保存筛选；不显示亲和力列和负责人，不单列菜单 |
 | 分子与细胞 · 引物库 | `/molecular-cell/primer-library` | `/api/molecular-cell/library-orders/catalog` | 引物的查看、编辑、导入导出 |
 | 分子与细胞 · 文库构建 | `/molecular-cell/library-construction`、`/molecular-cell/library-construction/result` | `/api/molecular-cell/library-orders` | 建库工单、胶图与质检文件；发现交接 |
-| 分子与细胞 · NGS入库记录 | `/molecular-cell/library-inbound` | `/api/molecular-cell/library-orders`（`/inbound*`） | 文库一键入库批次、库批次号传图（推进待交接）与入库记录维护；仅入库管理人或工号 BJ1404 可见 |
-| 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。出库管理人、对应审核码、工号 BJ1404 或超级管理员可见列表与导出；通过和驳回须实持对应审核码，超级管理员不替代审核人，也不显示管理人角标。出库管理人或细胞审核人在这一页能看见混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建仍按工号名单 |
+| 分子与细胞 · NGS入库记录 | `/molecular-cell/library-inbound` | `/api/molecular-cell/library-orders`（`/inbound*`） | 文库一键入库批次、库批次号传图（推进待交接）与入库记录维护；`molecular.library_inbound.view`、入库管理人、`molecular.total_admin` 或超级管理员可见 |
+| 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。各分区查看码、出库管理人、对应审核码、`molecular.total_admin` 或超级管理员可见列表与导出；通过和驳回须实持对应审核码，超级管理员不替代审核人，也不显示管理人角标。出库管理人或细胞审核人在这一页能看见混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建仍按 `molecular.library.closed_types.*` 控制 |
 | 分子与细胞 · 转染与表达 | `/molecular-cell/transfection`、`/molecular-cell/transfection/proteins` | `/api/molecular-cell/transfection` | 转染工单与转染表；文库单细胞孔板交接进来；结题只改本单；PCR 交到检测与合成，质粒交到合成与验证 |
 | 分子与细胞 · 检测与合成 | `/molecular-cell/detection-synthesis` | `/api/molecular-cell/detection-synthesis` | PCR 转染点交接后的检测单；产物详情嵌在发现工作台整屏详情里；直接结题，或把合成质粒交到合成与验证 |
 | 分子与细胞 · A组抗体改造 | `/molecular-cell/group-a` | `/api/molecular-cell/group-a` | 自己新建，或从合成与验证的改造单下过来；直接结题，或交到质粒转染 |
@@ -79,7 +79,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 
 - **切页**：同一帧内连续点菜单或页签，只跳到最后一次选择的页面。新页加载中重新点击当前页菜单，立即结束进度条和遮罩，不提示已取消页面的迟到错误。切页异常时结束进度，不自动刷新；只有页面脚本或样式加载失败才提示先保存再刷新。成功进入带角标的页面后立即同步角标，同一菜单树已有查询在进行时不重复发送。
 - **目录入口**：菜单开关和角色筛选后，「抗体检测」没有可见子页时不显示；仅剩「分包统计」时，目录跳转到该页。
-- **菜单**：结构由前端路由 `meta` 维护，不把菜单树落库；`sys_feature_flag` 控制功能/任务开关（见 [auth-permissions.md](./auth-permissions.md)）。分子与细胞看得见的子菜单另有未读角标，记在 `molecular_menu_pending`（菜单、工单、清掉的时间）。只给该模块管理人和总管理杨静（工号 BJ1404）显示。编辑和查看是 0，0 不显示。历史工单没有这一行，不计入。打开列表不清。引物库、文库构建、转染与表达、检测与合成、mRNA 库不显示未读。入库记录按 batch_key 去重，同一批算 1；该库批次已有图片的行不计入，这一批还有没图的未清行时数字不减完；上线后新传图会记下已清，删图不把未读加回来；已经有图的旧行靠计数排除，不改未读行。出库审核里 mRNA 已通过即不计，细胞须已通过且申请单上有整批质控图才不计。A 组、B 组、对照药仍是点开始即清。LNP 下单点构建开始即清，状态是有质粒的改成点线性开始才清。每周需求只计已确认且尚未正式导出的行，下载副本不清。LNP-mRNA抗原制备的数字是抗原下单和每周需求未读的合计，不再计入 mRNA 库。已经满足条件的旧行靠计数排除，不在启动时回填。
+- **菜单**：结构由前端路由 `meta` 维护，不把菜单树落库；`sys_feature_flag` 控制功能/任务开关（见 [auth-permissions.md](./auth-permissions.md)）。分子与细胞看得见的子菜单另有未读角标，记在 `molecular_menu_pending`（菜单、工单、清掉的时间）。只给该模块管理人和分子总管理（`molecular.total_admin`）显示。编辑和查看是 0，0 不显示。历史工单没有这一行，不计入。打开列表不清。引物库、文库构建、转染与表达、检测与合成、mRNA 库不显示未读。入库记录按 batch_key 去重，同一批算 1；该库批次已有图片的行不计入，这一批还有没图的未清行时数字不减完；上线后新传图会记下已清，删图不把未读加回来；已经有图的旧行靠计数排除，不改未读行。出库审核里 mRNA 已通过即不计，细胞须已通过且申请单上有整批质控图才不计。A 组、B 组、对照药仍是点开始即清。LNP 下单点构建开始即清，状态是有质粒的改成点线性开始才清。每周需求只计已确认且尚未正式导出的行，下载副本不清。LNP-mRNA抗原制备的数字是抗原下单和每周需求未读的合计，不再计入 mRNA 库。已经满足条件的旧行靠计数排除，不在启动时回填。
 - **鉴权模型**：RBAC + 权限包 + 个人覆盖；组织字段不参与鉴权；权限点、功能开关默认值在各模块 `permissions.py` 登记，写接口的权限和操作日志名称写在路由上（详见权限文档）。
 
 ## 定时任务

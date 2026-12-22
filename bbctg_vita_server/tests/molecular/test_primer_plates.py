@@ -1,7 +1,11 @@
 """引物板：8×12 孔必须引用引物库；四种文库按孔只写引物名和字典 ID。"""
 
 from core.errors import ForbiddenError, NotFoundError
-from modules.molecular_cell.permissions import closed_library_access
+from modules.molecular_cell.permissions import (
+    CLOSED_LIBRARY_EDIT_PERMISSION,
+    CLOSED_LIBRARY_VIEW_PERMISSION,
+    closed_library_access,
+)
 from models.molecular_cell import (
     MolecularLibraryOrder,
     MolecularPrimerIndexCatalog,
@@ -330,20 +334,19 @@ class PrimerPlateApplyTests(DbTestCase):
         }
         with self.assertRaises(NotFoundError):
             orders.apply_primer_plate_names(
-                self.db, [item], closed=closed_library_access([], False, "BJ1127"),
+                self.db, [item], closed=closed_library_access([], False),
             )
         self.db.rollback()
-        for job_no in ("BJ1113", "BJ1275"):
-            with self.assertRaisesRegex(ForbiddenError, "只能编辑"):
-                orders.apply_primer_plate_names(
-                    self.db, [item], closed=closed_library_access([], False, job_no),
-                )
-            self.db.rollback()
+        with self.assertRaisesRegex(ForbiddenError, "只能编辑"):
+            orders.apply_primer_plate_names(
+                self.db, [item], closed=closed_library_access([CLOSED_LIBRARY_VIEW_PERMISSION], False),
+            )
+        self.db.rollback()
         self.db.refresh(pooled)
         self.assertIsNone(pooled.h_forward_primer_name)
 
         saved = orders.apply_primer_plate_names(
-            self.db, [item], closed=closed_library_access([], False, "BJ1404"),
+            self.db, [item], closed=closed_library_access([CLOSED_LIBRARY_EDIT_PERMISSION], False),
         )
         self.db.refresh(pooled)
         self.assertEqual(saved["items"][0]["catalog_id"], primer["id"])
@@ -353,7 +356,7 @@ class PrimerPlateApplyTests(DbTestCase):
         orders.apply_primer_plate_names(
             self.db,
             [{"id": barcode.id, "field": "i5_name", "primer_name": primer["name"]}],
-            closed=closed_library_access([], False, "BJ1405"),
+            closed=closed_library_access([CLOSED_LIBRARY_VIEW_PERMISSION, CLOSED_LIBRARY_EDIT_PERMISSION], False),
         )
         self.db.refresh(barcode)
         self.assertEqual(barcode.i5_name, primer["name"])

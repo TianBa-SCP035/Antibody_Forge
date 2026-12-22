@@ -41,8 +41,11 @@ from modules.molecular_cell.library_orders.result_upload import (
 )
 from modules.molecular_cell.module_manage import library_manage_scope
 from modules.molecular_cell.permissions import (
+    CLOSED_LIBRARY_EDIT_PERMISSION,
     CLOSED_LIBRARY_SLICES,
+    CLOSED_LIBRARY_VIEW_PERMISSION,
     LIBRARY_SCOPE_TYPES,
+    LIBRARY_TYPE_ALL_PERMISSION,
     LIBRARY_TYPE_PERMISSIONS,
     PHAGE_NGS_SAMPLE_PERMISSION,
     ClosedLibraryAccess,
@@ -4095,7 +4098,7 @@ class LibraryOrderTests(DbTestCase):
             finally:
                 service.reset_closed_library(token)
 
-        stranger = closed_library_access([page, edit], False, "BJ1127")
+        stranger = closed_library_access([page, edit], False)
         self.assertIsNotNone(stranger)
         self.assertEqual(listed(stranger) & closed, set())
         self.assertTrue(open_codes <= listed(stranger))
@@ -4106,8 +4109,8 @@ class LibraryOrderTests(DbTestCase):
         finally:
             service.reset_closed_library(token)
 
-        ji_perms = [page, edit, "molecular.library.manage"]
-        ji = closed_library_access(ji_perms, False, "BJ1113")
+        ji_perms = [page, edit, "molecular.library.manage", CLOSED_LIBRARY_VIEW_PERMISSION]
+        ji = closed_library_access(ji_perms, False)
         self.assertEqual(closed, listed(ji) & closed)
         self.assertTrue(open_codes <= listed(ji))
         self.assertIsNone(library_type_scope(ji_perms, False))
@@ -4137,8 +4140,8 @@ class LibraryOrderTests(DbTestCase):
         self.assertIn(service.BUILD_PLATE, options["build_type_edit_scope"])
         self.assertIn(service.BUILD_PLATE, options["build_type_manage_scope"])
 
-        yang = closed_library_access([page, edit], False, "BJ1404")
-        shi = closed_library_access([page, edit, "molecular.library.manage"], False, "BJ1405")
+        yang = closed_library_access([page, edit, CLOSED_LIBRARY_EDIT_PERMISSION], False)
+        shi = closed_library_access([page, edit, "molecular.library.manage", CLOSED_LIBRARY_VIEW_PERMISSION, CLOSED_LIBRARY_EDIT_PERMISSION], False)
         self.assertEqual(yang.edit, frozenset(CLOSED_LIBRARY_SLICES))
         self.assertEqual(shi.edit, yang.edit)
         token = service.bind_closed_library(yang)
@@ -4222,7 +4225,7 @@ class LibraryOrderTests(DbTestCase):
         outsider = inbound_record_closed_access([view], False, "BJ9999")
         self.assertEqual(outsider.view, frozenset())
         self.assertEqual(outsider.edit, frozenset())
-        ji_access = inbound_record_closed_access([view], False, "BJ1113")
+        ji_access = inbound_record_closed_access([view, CLOSED_LIBRARY_VIEW_PERMISSION], False)
         self.assertEqual(ji_access.view, frozenset(CLOSED_LIBRARY_SLICES))
         self.assertEqual(ji_access.edit, frozenset())
 
@@ -4239,7 +4242,7 @@ class LibraryOrderTests(DbTestCase):
 
         keeper = actor("BJ2667", keeper_perms)
         stranger = actor("BJ9999", [view])
-        ji = actor("BJ1113", [view])
+        ji = actor("BJ1113", [view, CLOSED_LIBRARY_VIEW_PERMISSION])
 
         def add_order(code, build_type, sample_type, status, batch_no, fridge, batch_key, inbound_on):
             saved = service.save(self.db, {
@@ -4460,7 +4463,7 @@ class LibraryOrderTests(DbTestCase):
         outsider = checkout_review_closed_access([view], False, "BJ9999")
         self.assertEqual(outsider.view, frozenset())
         self.assertEqual(outsider.edit, frozenset())
-        ji_access = checkout_review_closed_access([view], False, "BJ1113")
+        ji_access = checkout_review_closed_access([view, CLOSED_LIBRARY_VIEW_PERMISSION], False)
         self.assertEqual(ji_access.view, frozenset(CLOSED_LIBRARY_SLICES))
         self.assertEqual(ji_access.edit, frozenset())
 
@@ -4714,7 +4717,7 @@ class LibraryOrderTests(DbTestCase):
         view_only = service.upload_library_info(
             self.db,
             [{"row": 9, "target_name": "PD1", "library_code": "CE1", "cdna_location": "只看不改"}],
-            closed=closed_library_access(set(), False, "BJ1113"),
+            closed=closed_library_access({CLOSED_LIBRARY_VIEW_PERMISSION}, False),
         )
         self.db.refresh(pooled)
         self.assertEqual(view_only["skipped"][0]["reason"], "不能改")
@@ -4780,7 +4783,7 @@ class LibraryOrderRouteTests(unittest.TestCase):
             ))
         requirement(UserContext(
             id=1, username="yang", display_name="杨静", roles=[],
-            permissions=[], is_superuser=False, job_no="BJ1404",
+            permissions=["molecular.total_admin"], is_superuser=False,
         ))
         with self.assertRaises(HTTPException):
             requirement(UserContext(
@@ -4799,7 +4802,7 @@ class LibraryOrderRouteTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             review(UserContext(
                 id=1, username="yang", display_name="杨静", roles=[],
-                permissions=[], is_superuser=False, job_no="BJ1404",
+                permissions=["molecular.total_admin"], is_superuser=False,
             ))
         review(UserContext(
             id=1, username="reviewer", display_name="审核", roles=[],
@@ -4820,7 +4823,10 @@ class LibraryOrderRouteTests(unittest.TestCase):
         both = _user(["molecular.page.library", plate, phage])
         self.assertEqual(order_routes._type_scope(both), frozenset({service.BUILD_PLATE, service.BUILD_PHAGE_DISPLAY}))
         every = _user(list(LIBRARY_TYPE_PERMISSIONS))
-        self.assertEqual(order_routes._type_scope(every), frozenset())
+        self.assertEqual(order_routes._type_scope(every), frozenset(LIBRARY_SCOPE_TYPES))
+        unrestricted_union = _user([LIBRARY_TYPE_ALL_PERMISSION, plate])
+        self.assertIsNone(order_routes._type_scope(unrestricted_union))
+        self.assertFalse(phage_ngs_sample_only([LIBRARY_TYPE_ALL_PERMISSION, PHAGE_NGS_SAMPLE_PERMISSION], False))
         sample_user = _user(["molecular.page.library", phage, PHAGE_NGS_SAMPLE_PERMISSION])
         self.assertEqual(order_routes._type_scope(sample_user), frozenset({service.BUILD_PHAGE_DISPLAY}))
         self.assertTrue(phage_ngs_sample_only(sample_user.permissions, False))
@@ -4855,7 +4861,7 @@ class LibraryOrderRouteTests(unittest.TestCase):
         self.assertEqual(library_manage_scope(boss), frozenset())
         yang = UserContext(
             id=42, username="yang", display_name="杨静", roles=[],
-            permissions=[typed, plate], is_superuser=False, job_no="BJ1404",
+            permissions=[typed, plate, "molecular.total_admin"], is_superuser=False,
         )
         self.assertEqual(library_manage_scope(yang), frozenset({service.BUILD_PLATE}))
         self.assertEqual(library_edit_scope(yang.permissions, False, yang.job_no), frozenset({service.BUILD_PLATE}))

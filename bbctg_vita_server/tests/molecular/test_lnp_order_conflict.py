@@ -316,7 +316,7 @@ class LnpOrderBatchSaveHttpTests(DbTestCase):
 
         page = "molecular.page.lnp_order"
         edit = "molecular.lnp_order.edit"
-        manage = "molecular.lnp.manage"
+        manage = "molecular.lnp_order.manage"
         url = "/api/molecular-cell/lnp-order/batch_save"
 
         first = order_service.save(self.db, {"project_code": "P1", "remark": "管理备注"})
@@ -340,7 +340,7 @@ class LnpOrderBatchSaveHttpTests(DbTestCase):
         editor = self._make_client({page, edit})
         superuser = self._make_client(set(), is_superuser=True)
         manager = self._make_client({page, manage})
-        total_admin = self._make_client({page}, job_no="BJ1404")
+        total_admin = self._make_client({page, "molecular.total_admin"})
 
         # 编辑与超管：可改普通列并回显未变备注；修改备注整批 403 回滚
         ok_edit = editor.post(url, json={"items": [

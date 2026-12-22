@@ -69,7 +69,9 @@ def list_one_runs(data: RunRequest, db: Session = Depends(get_db)) -> dict:
 
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_package_stats(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
-    return success(service.list_rows(db, data.model_dump() if data else {}))
+    result = service.list_rows(db, data.model_dump() if data else {})
+    result["handlers"] = service.list_handlers(db)
+    return success(result)
 
 
 @router.post("/column_values", dependencies=[require(PAGE_PERMISSION)])

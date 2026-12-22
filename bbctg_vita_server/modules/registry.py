@@ -114,8 +114,15 @@ PERMISSIONS: dict[str, Permission] = {code: permission for code, (_access, permi
 EXPLICIT_PERMISSION_CODES = frozenset({"system.page.lingxi"})
 # 这些权限遵守显式的个人禁止，不走超管直接放行。
 SUPERUSER_DENIABLE_CODES = frozenset({discovery.VIEW_POSITIVE_RATE}) | EXPLICIT_PERMISSION_CODES
-# 管理人特例只适用于登记它的模块，鉴权层无需反向导入业务服务。
-HOLDER_ADMIN_JOBS = {molecular_cell.ACCESS.module: molecular_cell.TOTAL_ADMIN_JOB_NO}
+# 模块总管理人权限仅适用于登记它的模块，鉴权层无需反向导入业务服务。
+HOLDER_ADMIN_PERMISSIONS = {molecular_cell.ACCESS.module: molecular_cell.TOTAL_ADMIN_PERMISSION}
+# 禁止写入共享权限包的敏感/总管个人权限码。
+BUNDLE_FORBIDDEN_CODES = frozenset({
+    molecular_cell.TOTAL_ADMIN_PERMISSION,
+    molecular_cell.CLOSED_LIBRARY_VIEW_PERMISSION,
+    molecular_cell.CLOSED_LIBRARY_EDIT_PERMISSION,
+    discovery.VIEW_POSITIVE_RATE,
+})
 # 业务模块（系统管理以外）的页面权限码；公共选项接口按“能打开任一业务页面”放行。
 BUSINESS_PAGE_CODES: tuple[str, ...] = tuple(
     code for code, (access, permission) in PERMISSION_INDEX.items()

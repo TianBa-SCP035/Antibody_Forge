@@ -24,13 +24,12 @@
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
 | `molecular.page.detection_synthesis` | `page` | 打开页面、查询列表、下载测序文件、查看产物实验详情并下载 ELISA / FACS 结果。发现工作台页面码也能看某一张检测单详情并下载文件，以及产物实验详情和 ELISA / FACS 下载，不能打开检测列表。整屏不展示手填和测序文件 |
-| `molecular.detection_synthesis.edit` | `action` | 手填种属、合成亚型、项目缩写、序列分析人；上传和删除测序文件。改进度还要是苏正凤或郑海含。产物实验详情不看这个码。备注不在这里 |
-| `molecular.detection_synthesis.manage` | `action` | 送测日期、合成日期、备注。只登记，不进角色包，不在这里授予。总管理杨静（工号 BJ1404）同样能改备注，超级管理员不算。结题、交接、删除不看这个码 |
-| `molecular.detection_synthesis.status_edit` | `action` | 只改进度 `source_status`。不进任何角色或权限包，个人特批另开。不能改其他字段，不能结题、交接、删除整张检测单、上传或删除文件。待检测、检测中、检测完成只给苏正凤 BJ1275、郑海含 BJ2831 手改 |
+| `molecular.detection_synthesis.edit` | `action` | 手填种属、合成亚型、项目缩写、序列分析人；上传和删除测序文件。产物实验详情不看这个码。备注不在这里 |
+| `molecular.detection_synthesis.manage` | `action` | 送测日期、合成日期、备注，以及检测与合成列表结题、交接与删除。只登记，不进共享角色包。分子总管理（`molecular.total_admin`）同权，超级管理员不算 |
+| `molecular.detection_synthesis.handoff` | `action` | 检测与合成列表结题与交接（不含删除与管理备注） |
+| `molecular.detection_synthesis.status_edit` | `action` | 实持该码可改检测单进度 `source_status`（待检测/检测中/检测完成）、整屏检测单结题/交接及产物实验详情操作。总管理不自动继承，不授予普通手填或测序文件编辑权 |
 
-这个状态码只登记在权限点里，不写进角色和权限包。
-
-开始日期仍用 `molecular.detection_synthesis.manage`。总管理杨静（工号 BJ1404）也能填日期和备注。检测与合成列表上的结题、交接只给杨静 BJ1404、马强强 BJ0289、蒋传娣 BJ2383、任鸿滨 BJ3149。删除只给杨静、马强强。检测单上的结题、交接只给苏正凤、郑海含。产物实验详情的上传、删除、改阳性对照、改 ELISA 和 FACS 的孔、手改阳性、改总孔数，也只给苏正凤 BJ1275、郑海含 BJ2831。有检测与合成编辑的其他人只能看、能下载。杨静总管理也不例外。不改这些人的账号权限，不给郑海含开编辑码，按钮按工号显示。编辑码不够。测序文件的上传删除仍用编辑码。检测与合成列表上的种属、测序文件这次不改。苏正凤现有管理人身份不动，送测日期、合成日期、备注仍可改。
+开始日期仍用 `molecular.detection_synthesis.manage`（分子总管理 `molecular.total_admin` 同权）。检测与合成列表上的结题、交接认 `molecular.detection_synthesis.handoff`、`molecular.detection_synthesis.manage` 或 `molecular.total_admin`；列表删除认 `molecular.detection_synthesis.manage` 或 `molecular.total_admin`。整屏检测单上的进度修改、结题、交接以及产物实验详情的上传、删除、改阳性对照、改 ELISA 和 FACS 的孔、手改阳性、改总孔数、改检测靶标，只认实持 `molecular.detection_synthesis.status_edit`（`include_total_admin=False`）。测序文件的上传删除仍用编辑码。
 
 页面和编辑权限分别按需授予，不随转染权限自动获得。按[附加角色约定](../../auth-permissions.md#28-分子与细胞附加角色按环境配置)，`molecular_collab` 仅包含本页查看权限，`molecular_transfection_edit` 不含本页权限。
 
@@ -70,9 +69,9 @@
 
 ## 4. 手填和文件
 
-种属、合成亚型、项目缩写只在这一页改，可空，最长 64。写入 `source_status` 只能是待检测、检测中、检测完成，而且只给苏正凤、郑海含。检测单只显示这三档。检测与合成列表这一列的显示词不另存：默认待检测；库里进度是检测中就显示检测中；旧进度已送测显示送测中、可合成仍显示可合成；库里进度是检测完成或检测单已交接显示检测完成；结题或旧的已结题显示结题；点了送测日期、还没有当天及之后的侧栏测序文件显示送测中；送测日期当天或之后传过侧栏测序文件显示可合成；点了合成日期（synthesis_on 有值）显示已合成；已经交到合成与验证显示已完成。没点合成日期不显示已合成。产物目录、热图和对照板不算测序文件。后面的条件盖过前面的。表头筛选和列计数跟这一列显示词走。不改库里的结题状态，也不把旧进度改写成新词。检测单自己跟手选进度：待检测、检测中、检测完成按库里这三档；旧的已送测、可合成在检测单上显示检测完成。列表后来变成送测中、可合成、已合成，不把检测单从待检测改成检测完成。送测日期 `test_sent_on`、合成日期 `synthesis_on`、备注 `remark` 可空，不回填。日期只收 `YYYY-MM-DD`，空着存空。备注最长 1000，换行保留，超长拒绝且不改原来的值。只给该模块管理人和总管理杨静（工号 BJ1404），超级管理员不算。有编辑权限的人看得到文字，页面不给输入框，保存时改了内容会拒绝。内容和库里一样不算改。没有编辑码、只有管理人码时，可以只改这一格。只改这三列不改进度，也不改结题状态。交接新建检测单时这三列留空，结题和交接也不写这三列。序列分析人 `sequence_analyst` 在备注后面，列表、Excel 和列表侧栏能看到，整屏详情不显示。有整页编辑码才能改，保存只带这一格，没带上的列保持原值。空着或只有空白存 NULL。最长 64，超长拒绝且不改原来的值。不回填。交接新建时留空，结题和交接也不写这一格。只有状态码的人改不了这一格。
+种属、合成亚型、项目缩写只在这一页改，可空，最长 64。写入 `source_status` 只能是待检测、检测中、检测完成，而且只给苏正凤、郑海含。检测单只显示这三档。检测与合成列表这一列的显示词不另存：默认待检测；库里进度是检测中就显示检测中；旧进度已送测显示送测中、可合成仍显示可合成；库里进度是检测完成或检测单已交接显示检测完成；结题或旧的已结题显示结题；点了送测日期、还没有当天及之后的侧栏测序文件显示送测中；送测日期当天或之后传过侧栏测序文件显示可合成；点了合成日期（synthesis_on 有值）显示已合成；已经交到合成与验证显示已完成。没点合成日期不显示已合成。产物目录、热图和对照板不算测序文件。后面的条件盖过前面的。表头筛选和列计数跟这一列显示词走。不改库里的结题状态，也不把旧进度改写成新词。检测单自己跟手选进度：待检测、检测中、检测完成按库里这三档；旧的已送测、可合成在检测单上显示检测完成。列表后来变成送测中、可合成、已合成，不把检测单从待检测改成检测完成。送测日期 `test_sent_on`、合成日期 `synthesis_on`、备注 `remark` 可空，不回填。日期只收 `YYYY-MM-DD`，空着存空。备注最长 1000，换行保留，超长拒绝且不改原来的值。只给该模块管理人和总管理（`molecular.total_admin`），超级管理员不算。有编辑权限的人看得到文字，页面不给输入框，保存时改了内容会拒绝。内容和库里一样不算改。没有编辑码、只有管理人码时，可以只改这一格。只改这三列不改进度，也不改结题状态。交接新建检测单时这三列留空，结题和交接也不写这三列。序列分析人 `sequence_analyst` 在备注后面，列表、Excel 和列表侧栏能看到，整屏详情不显示。有整页编辑码才能改，保存只带这一格，没带上的列保持原值。空着或只有空白存 NULL。最长 64，超长拒绝且不改原来的值。不回填。交接新建时留空，结题和交接也不写这一格。只有状态码的人改不了这一格。
 
-列表的送测日期、合成日期未填写时显示「开始」，已有日期时显示「更新」，点击写成当天（北京时间）。没有 `molecular.detection_synthesis.manage`、也不是总管理杨静（工号 BJ1404）的人看不到这个按钮。超级管理员不算。序列分析人紧挨备注右边，有整页编辑码才能改，没有的人只读。备注只给模块管理人和总管理，有编辑权限但没有管理人码的人只显示文字。
+列表的送测日期、合成日期未填写时显示「开始」，已有日期时显示「更新」，点击写成当天（北京时间）。没有 `molecular.detection_synthesis.manage`、也不是总管理（`molecular.total_admin`）的人看不到这个按钮。超级管理员不算。序列分析人紧挨备注右边，有整页编辑码才能改，没有的人只读。备注只给模块管理人和总管理，有编辑权限但没有管理人码的人只显示文字。
 
 测序文件只在检测与合成列表侧栏详情显示，可以下载，有编辑权的可以上传和删除。发现工作台整屏详情和产物实验详情都不显示测序文件，也不从这两处上传。已经传上的文件留在库里，不删、不改表。测序文件可以上传 zip，也可以直接上传单个文件。单文件和压缩包本身不超过 500MB；包内单个文件解压后不超过 500MB，这一包解压出来的文件合计也不超过 500MB。发现工作台产物实验详情用同一接口上传时带上产物位置，仍按全局上传上限，默认 50MB。ELISA、FACS 结果也是这个全局上限。zip 只接受未加密的普通 zip（存储或 deflate），自动兼容 UTF-8 与 GBK/GB18030 文件名。按后缀认类型：`abi`（`.ab1` `.abi`）、`fast`（`.fastq` `.fq` `.fasta` `.fa` `.fast`）、`table`（`.xlsx` `.xls` `.csv`）、`clc`（`.clc`），其他后缀写 `other`。单个文件同样认这四种，认不出写 `other`。压缩包本身和包内每个文件各占 `molecular_detection_file` 一行：压缩包 `file_kind=zip`。目录、`__MACOSX`、`.` 开头的杂项跳过。同名（只看文件名）拒绝。空文件拒绝。再传一份另记一行，上一份留着。删压缩包会连这一包里列出的文件一起删；单独删某个文件只删那一行。压缩包外面只显示一行，点名称或「查看包内」列出包内文件，可以单独下载，也可以下载整包。下载只要页面权限。测序文件删除需要编辑权限；产物实验详情里的文件删除只给苏正凤、郑海含。交接生成的检测结果excel 虽放在产物目录，删除仍要编辑权限，不按这两个工号。文件放在现有上传目录 `uploads/detection_synthesis/` 下。配置 `DETECTION_SHARED_DIR` 后，存在测序文件的检测单会同步维护一份共享盘目录 `{项目编号}_{项目缩写或靶点}_{种属}_{合成亚型}_{检测单号}`，保留压缩包内子目录与原文件名，按需调用 DRM 解密为明文副本，并在同目录写入 `order_info.json`；手填字段变更、文件增删或删单时自动同步更新，不影响 `uploads/detection_synthesis/` 原文件。
 
@@ -102,22 +101,22 @@
 | `POST` | `/save` | 编辑、状态码或管理人 | 整页编辑可写种属、合成亚型、项目缩写、序列分析人，以及进度 `source_status`。送测日期、合成日期出现在请求里要模块管理人或总管理。备注只给模块管理人和总管理，编辑码改不了。只有状态码时请求里必须只带 `source_status`，再带别的可写字段就拒绝；可以同时带 `sync_discovery`，但不靠这个标记才同步。进度只能写成待检测、检测中、检测完成，其它词拒绝且不改原值。只有苏正凤、郑海含能写这三档。待检测、检测中保存即同步到来源发现安排，进度值和原来一样也同步，并清掉工作台上已有的待检测、检测中、检测完成。保存检测完成不改发现工作台。列表保存结题、送测中、可合成、已合成、已完成不写入，也不同步。来源发现 ID 空着或对不上不报错。请求里没带的字段保持原值，没带进度就不改发现工作台。序列分析人空着存 NULL，最长 64，超长拒绝且不改原来的值 |
 | `POST` | `/batch_save` | 同 `/save`，逐行检查 | Excel 一次提交 `{items}`，含 1–500 张已有检测单，每项与 `/save` 入参相同，`id` 不可重复。按 ID 顺序加锁，整批校验通过才提交一次，任一行失败整批不写。返回 `{items}`，各行按请求顺序排列，内容与单条保存相同 |
 | `POST` | `/stamp` | 模块管理人或总管理 | 字段 `field` 为 `test_sent_on` 或 `synthesis_on`，写成当天。已有日期再点仍写成当天，不改进度和结题状态。超级管理员不算 |
-| `POST` | `/conclude` | 页面或发现工作台页面，再按工号 | 结题，状态改成 `结题`。发现工作台检测单结题另传 `from_workbench=true`，只给苏正凤、郑海含，且须已是检测完成，成功后才把工作台对应行同步为结题。列表结题只给杨静、马强强、蒋传娣、任鸿滨，不传这个标记，不改工作台。超级管理员不算 |
-| `POST` | `/handoff_plasmid` | 页面或发现工作台页面，再按工号 | 发现工作台检测单交接传 `from_workbench=true`，只给苏正凤、郑海含，不要求送测转码，不建合成单，成功后生成检测结果excel，并把工作台对应行同步为检测完成。列表交接必填 `synthesis_code`、`synthetic_count`、`batch_label`，只给杨静、马强强、蒋传娣、任鸿滨，不生成 excel，也不改工作台。超级管理员不算 |
-| `POST` | `/delete` | 页面，再按工号 | 删除这一张检测单和子表。只给杨静、马强强。不删来源转染单，不改转染状态 |
-| `POST` | `/files/upload` | 测序文件要编辑；`placement=product` 再按工号 | 表单字段 `order_id`、`file`（一个 zip 或单个文件）。测序文件不超过 500MB，仍要编辑码。`placement=product` 仍按全局上传上限，只给苏正凤、郑海含，郑海含没有编辑码也能传 |
-| `POST` | `/files/delete` | 测序文件要编辑；产物文件再按工号 | 按文件 ID 删除。测序文件仍要编辑码。产物目录和这一单算产物的文件只给苏正凤、郑海含。交接生成的检测结果excel 仍要编辑码 |
+| `POST` | `/conclude` | 页面或发现工作台页面，再校验权限码 | 结题，状态改成 `结题`。发现工作台检测单结题另传 `from_workbench=true`，须实持 `molecular.detection_synthesis.status_edit` 且已是检测完成，成功后才把工作台对应行同步为结题。列表结题认 `molecular.detection_synthesis.handoff`、`molecular.detection_synthesis.manage` 或 `molecular.total_admin`，不传这个标记，不改工作台。超级管理员不算 |
+| `POST` | `/handoff_plasmid` | 页面或发现工作台页面，再校验权限码 | 发现工作台检测单交接传 `from_workbench=true`，须实持 `molecular.detection_synthesis.status_edit`，不要求送测转码，不建合成单，成功后生成检测结果excel，并把工作台对应行同步为检测完成。列表交接必填 `synthesis_code`、`synthetic_count`、`batch_label`，认 `molecular.detection_synthesis.handoff`、`molecular.detection_synthesis.manage` 或 `molecular.total_admin`，不生成 excel，也不改工作台。超级管理员不算 |
+| `POST` | `/delete` | 页面，再校验管理码 | 删除这一张检测单和子表。认 `molecular.detection_synthesis.manage` 或 `molecular.total_admin`。不删来源转染单，不改转染状态 |
+| `POST` | `/files/upload` | 测序文件要编辑；`placement=product` 须实持 `status_edit` | 表单字段 `order_id`、`file`（一个 zip 或单个文件）。测序文件不超过 500MB，仍要编辑码。`placement=product` 仍按全局上传上限，须实持 `molecular.detection_synthesis.status_edit`，无普通编辑码也能传 |
+| `POST` | `/files/delete` | 测序文件要编辑；产物文件须实持 `status_edit` | 按文件 ID 删除。测序文件仍要编辑码。产物目录和这一单算产物的文件须实持 `molecular.detection_synthesis.status_edit`。交接生成的检测结果excel 仍要编辑码 |
 | `GET` | `/files/{file_id}` | 页面，或发现工作台页面 | 下载测序或产物文件（DRM 加密）；带 `X-Vita-Preview: 1` 请求头时供支持的 PDF、图片、Office 和文本文件在线预览 |
 | `POST` | `/product` | 页面，或发现工作台页面 | 当前检测单的产物实验详情。另带 `content_version`：靶标、阳性对照、ELISA 和 FACS 的显示内容，以及附件名、类型、大小。不含路径，不读文件 |
-| `POST` | `/product/save` | 页面或发现工作台页面，再按工号 | 保存靶标、阳性对照和 ELISA 板信息。只给苏正凤、郑海含。可带打开时的 `content_version`，在检测单行锁内写入前比对；不一致返回 HTTP 409，不改已有行和附件。不带版本时仍按原样保存 |
-| `POST` | `/product/well-overrides` | 页面或发现工作台页面，再按工号 | 手改阳性孔。只给苏正凤、郑海含 |
-| `POST` | `/product/well-total` | 页面或发现工作台页面，再按工号 | 保存检测板总孔数。只给苏正凤、郑海含 |
-| `POST` | `/product/detect-target` | 页面或发现工作台页面，再按工号 | 保存当前检测板的检测靶标手填。上传板写产物文件，手填 ELISA 写板记录。对照板不记。只给苏正凤、郑海含 |
-| `POST` | `/product/elisa/upload` | 页面或发现工作台页面，再按工号 | 表单字段 `plate_id`、`file`，可带 `content_version`。只给苏正凤、郑海含 |
-| `POST` | `/product/elisa/clear` | 页面或发现工作台页面，再按工号 | 去掉某一板的 Excel，板还在；可带 `content_version`。只给苏正凤、郑海含 |
+| `POST` | `/product/save` | 页面或发现工作台页面 + 实持 `status_edit` | 保存靶标、阳性对照和 ELISA 板信息。须实持 `molecular.detection_synthesis.status_edit`。可带打开时的 `content_version`，在检测单行锁内写入前比对；不一致返回 HTTP 409，不改已有行和附件。不带版本时仍按原样保存 |
+| `POST` | `/product/well-overrides` | 页面或发现工作台页面 + 实持 `status_edit` | 手改阳性孔。须实持 `molecular.detection_synthesis.status_edit` |
+| `POST` | `/product/well-total` | 页面或发现工作台页面 + 实持 `status_edit` | 保存检测板总孔数。须实持 `molecular.detection_synthesis.status_edit` |
+| `POST` | `/product/detect-target` | 页面或发现工作台页面 + 实持 `status_edit` | 保存当前检测板的检测靶标手填。上传板写产物文件，手填 ELISA 写板记录。对照板不记。须实持 `molecular.detection_synthesis.status_edit` |
+| `POST` | `/product/elisa/upload` | 页面或发现工作台页面 + 实持 `status_edit` | 表单字段 `plate_id`、`file`，可带 `content_version`。须实持 `molecular.detection_synthesis.status_edit` |
+| `POST` | `/product/elisa/clear` | 页面或发现工作台页面 + 实持 `status_edit` | 去掉某一板的 Excel，板还在；可带 `content_version`。须实持 `molecular.detection_synthesis.status_edit` |
 | `GET` | `/product/elisa/{plate_id}/file` | 页面，或发现工作台页面 | 下载 ELISA Excel |
-| `POST` | `/product/facs/upload` | 页面或发现工作台页面，再按工号 | 表单字段 `order_id`、`file`，可带 `content_version`。只给苏正凤、郑海含 |
-| `POST` | `/product/facs/delete` | 页面或发现工作台页面，再按工号 | 删除一个 FACS 结果文件，可带 `content_version`。只给苏正凤、郑海含 |
+| `POST` | `/product/facs/upload` | 页面或发现工作台页面 + 实持 `status_edit` | 表单字段 `order_id`、`file`，可带 `content_version`。须实持 `molecular.detection_synthesis.status_edit` |
+| `POST` | `/product/facs/delete` | 页面或发现工作台页面 + 实持 `status_edit` | 删除一个 FACS 结果文件，可带 `content_version`。须实持 `molecular.detection_synthesis.status_edit` |
 | `GET` | `/product/facs/{file_id}` | 页面，或发现工作台页面 | 下载 FACS 结果 |
 
 `/save` 和 `/batch_save` 的每一行都可带 `_expected`（字段名到旧值的对象）。只核对本次提交的可写字段中提供了旧值的部分；与锁定后的当前值不符时返回 HTTP 409。其他字段的变化不阻止保存。不传 `_expected` 时沿用原保存行为。

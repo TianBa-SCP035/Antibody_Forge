@@ -813,7 +813,7 @@ class GroupBHttpPermissionTests(DbTestCase):
         })
         self.assertEqual(named_plasmid.status_code, 200, named_plasmid.text)
         self.assertEqual(named_plasmid.json()["data"]["inbound_plasmid_name"], "pUC19")
-        jing = self._make_client({"molecular.page.group_b", "molecular.group_b.edit"}, job_no="BJ1404")
+        jing = self._make_client({"molecular.page.group_b", "molecular.group_b.edit", "molecular.total_admin"})
         filled = jing.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"],
             "build_need_type": "稳转细胞系",
@@ -1033,7 +1033,7 @@ class GroupBHttpPermissionTests(DbTestCase):
 
         # 没有编辑码的管理人只能改已有行的管理字段，页面码不能补足编辑权限。
         manage_only = self._make_client({"molecular.group_b.manage"})
-        jing_no_edit = self._make_client({"molecular.page.group_b"}, job_no="BJ1404")
+        jing_no_edit = self._make_client({"molecular.page.group_b", "molecular.total_admin"})
         self.assertEqual(jing_no_edit.post("/api/molecular-cell/group-b/save", json={
             "id": other_id, "remark": "备注", "project_code": "改项目号",
         }).status_code, 403)
@@ -1087,7 +1087,7 @@ class GroupBHttpPermissionTests(DbTestCase):
         page = self._make_client({"molecular.page.group_b"})
         edit = self._make_client({"molecular.group_b.edit"})
         manage_only = self._make_client({"molecular.group_b.manage"})
-        jing_no_edit = self._make_client({"molecular.page.group_b"}, display_name="杨静", job_no="BJ1404")
+        jing_no_edit = self._make_client({"molecular.page.group_b", "molecular.total_admin"}, display_name="杨静")
         both = self._make_client({"molecular.group_b.edit", "molecular.group_b.manage"})
         superuser = self._make_client(set(), is_superuser=True)
 

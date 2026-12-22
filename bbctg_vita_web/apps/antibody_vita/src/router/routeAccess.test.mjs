@@ -104,7 +104,7 @@ test('跨模块入口允许对应的动作权限进入目标页', () => {
     canAccessRoutePath(
       '/molecular-cell/cell-checkout',
       allRoutes,
-      checker(['job.BJ1404']),
+      checker(['molecular.total_admin']),
     ),
     true,
   )
@@ -128,7 +128,7 @@ test('跨模块入口允许对应的动作权限进入目标页', () => {
     canAccessRoutePath(
       '/molecular-cell/library-inbound',
       allRoutes,
-      checker(['job.BJ1404']),
+      checker(['molecular.total_admin']),
     ),
     true,
   )

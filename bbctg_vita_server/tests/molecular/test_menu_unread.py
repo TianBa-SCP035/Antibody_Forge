@@ -38,7 +38,7 @@ PAGE = {
     "library": "molecular.page.library",
     "group_a": "molecular.page.group_a",
     "group_b": "molecular.page.group_b",
-    "cell_checkout": "molecular.page.cell_checkout",
+    "cell_checkout": "molecular.cell_checkout.view",
     "lnp_order": "molecular.page.lnp_order",
     "lnp_weekly": "molecular.page.lnp_weekly",
 }
@@ -48,8 +48,8 @@ MANAGE = {
     "group_a": "molecular.group_a.manage",
     "group_b": "molecular.group_b.manage",
     "cell_checkout": "molecular.cell_checkout.manage",
-    "lnp_order": "molecular.lnp.manage",
-    "lnp_weekly": "molecular.lnp.manage",
+    "lnp_order": "molecular.lnp_order.manage",
+    "lnp_weekly": "molecular.lnp_weekly.manage",
 }
 
 
@@ -141,8 +141,8 @@ class MenuUnreadTests(DbTestCase):
         yang = user(42, "不是这个显示名", [
             PAGE["primer"], PAGE["library"], PAGE["group_b"],
             "molecular.page.transfection", "molecular.page.detection_synthesis",
-            "molecular.page.mrna_library",
-        ], job_no="BJ1404")
+            "molecular.page.mrna_library", "molecular.total_admin",
+        ])
         self.assertEqual(service.counts(self.db, yang), {"group_b": 1})
         self.assertEqual(service.mark_viewed(self.db, manager("primer"), "primer"), {})
 
@@ -152,7 +152,7 @@ class MenuUnreadTests(DbTestCase):
         self.db.commit()
         group_a = manager("group_a")
         self.assertEqual(service.counts(self.db, group_a), {"group_a": 1})
-        yang = user(42, "不是这个显示名", [PAGE["group_a"], PAGE["group_b"]], job_no="BJ1404")
+        yang = user(42, "不是这个显示名", [PAGE["group_a"], PAGE["group_b"], "molecular.total_admin"])
         self.assertEqual(service.counts(self.db, yang), {"group_a": 1, "group_b": 1})
         boss = user(1, "周科钢", [PAGE["group_a"]], superuser=True)
         self.assertNotIn("group_a", service.counts(self.db, boss))
@@ -204,8 +204,8 @@ class MenuUnreadTests(DbTestCase):
         inbound = user(1, "入库", ["molecular.library_inbound.manage"])
         checkout = user(2, "出库", [MANAGE["cell_checkout"]])
         reviewer = user(3, "审核", ["molecular.mrna.checkout.review"])
-        legacy = user(4, "旧页面", [PAGE["library"], PAGE["cell_checkout"]])
-        total = user(5, "总管理", [], job_no="BJ1404")
+        legacy = user(4, "旧页面", [PAGE["library"], "molecular.page.cell_checkout"])
+        total = user(5, "总管理", ["molecular.total_admin"])
         self.assertEqual(service.mark_viewed(self.db, inbound, "library_inbound"), {"library_inbound": 1})
         self.assertEqual(service.mark_viewed(self.db, checkout, "cell_checkout"), {"cell_checkout": 1})
         self.assertEqual(service.mark_viewed(self.db, reviewer, "cell_checkout"), {})
@@ -516,7 +516,7 @@ class MenuUnreadTests(DbTestCase):
         editor = user(3, "编辑", ["molecular.primer.edit"])
         boss = user(1, "周科钢", ["molecular.primer.manage"], superuser=True)
         keeper = manager("primer")
-        yang = user(42, "杨静", [], job_no="BJ1404")
+        yang = user(42, "杨静", ["molecular.total_admin"])
         for actor in (editor, boss):
             with self.assertRaises(HTTPException) as caught:
                 require_module_manage(actor, "primer")

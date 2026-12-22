@@ -830,6 +830,9 @@ class PackageStatsTests(DbTestCase):
         listed = client.post("/api/discovery/package-stats/column_values", json={"field": "handler"})
         self.assertEqual(listed.status_code, 200, listed.text)
         self.assertIn("items", listed.json()["data"])
+        rows_res = client.post("/api/discovery/package-stats/list", json={})
+        self.assertEqual(rows_res.status_code, 200, rows_res.text)
+        self.assertEqual(rows_res.json()["data"]["handlers"], list(service.DEFAULT_HANDLERS))
 
 
 if __name__ == "__main__":

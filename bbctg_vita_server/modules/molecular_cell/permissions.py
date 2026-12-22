@@ -3,8 +3,8 @@ from dataclasses import dataclass
 
 from core.module_spec import ModuleAccess, action, data, job, menu, page
 
-# 管理人菜单及动作按在职工号判定；审核动作不使用总管理身份兜底。
-TOTAL_ADMIN_JOB_NO = "BJ1404"
+# 管理人菜单及动作按分子与细胞总管理人码或各模块管理人码判定；审核动作不使用总管理身份兜底。
+TOTAL_ADMIN_PERMISSION = "molecular.total_admin"
 INBOUND_VIEW_PERMISSION = "molecular.library_inbound.view"
 CHECKOUT_VIEW_PERMISSION = "molecular.cell_checkout.view"
 MRNA_CHECKOUT_VIEW_PERMISSION = "molecular.mrna.checkout.view"
@@ -12,12 +12,15 @@ INBOUND_MANAGE_PERMISSION = "molecular.library_inbound.manage"
 CHECKOUT_MANAGE_PERMISSION = "molecular.cell_checkout.manage"
 CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
 MRNA_CHECKOUT_REVIEW_PERMISSION = "molecular.mrna.checkout.review"
+DETECTION_HANDOFF_PERMISSION = "molecular.detection_synthesis.handoff"
+LNP_WEEKLY_REJECT_PERMISSION = "molecular.lnp_weekly.reject"
 INBOUND_READ = (INBOUND_VIEW_PERMISSION, INBOUND_MANAGE_PERMISSION)
 CELL_CHECKOUT_READ = (CHECKOUT_VIEW_PERMISSION, CHECKOUT_REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION)
 MRNA_CHECKOUT_READ = (MRNA_CHECKOUT_VIEW_PERMISSION, MRNA_CHECKOUT_REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION)
 
-# 可单独授权的建库类型：配了其中几种的人在文库构建里只能看、改这些类型的工单（改仍要编辑或质检权限）；
-# 一个都没配的不限；七种都配上则一张工单都看不到（空集），页面仍可进，出库审核不按这个空范围收窄。
+# 开放建库类型：持有 molecular.library.type.all 时开放全部非保密类型；
+# 持有具体 molecular.library.type.* 时按正向并集累加，多角色叠加不会因交集缩权或因配齐 7 种变空集。
+LIBRARY_TYPE_ALL_PERMISSION = "molecular.library.type.all"
 LIBRARY_SCOPE_TYPES = {
     "plate_single_cell": "单细胞孔板",
     "pooled_bcr": "混管 H/K/L",
@@ -28,27 +31,24 @@ LIBRARY_SCOPE_TYPES = {
     "phage_ngs": "噬菌体 NGS",
 }
 LIBRARY_TYPE_PERMISSIONS = {f"molecular.library.type.{build_type}": build_type for build_type in LIBRARY_SCOPE_TYPES}
-# 按建库类型的管理人码。目前只登记噬菌体展示。不进角色包。
+# 按建库类型的管理人码（不进角色包）。
 # 有这个码的人：管理人动作与未读只落在对应类型；查看和普通内容编辑仍按上面的类型码。
-# 一个都没有的人维持原样：library.manage 的管理范围跟类型码走。
 LIBRARY_MANAGE_TYPE_PERMISSIONS = {
+    "molecular.library.manage_type.plate_single_cell": "plate_single_cell",
     "molecular.library.manage_type.phage_display": "phage_display",
 }
-# 个人码，不进任何角色包。有这个码、又没有噬菌体 NGS 类型码的人可以新建噬菌体 NGS，
-# 但列表、详情、Excel 和接口只返回样品六项。
+# 有这个码、又没有噬菌体 NGS 类型码（或全部类型码）的人可以新建噬菌体 NGS，但只返回样品项。
 PHAGE_NGS_SAMPLE_PERMISSION = "molecular.library.phage_ngs.sample"
-# 混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 写死工号。
-# 不登记可授权码。文库页面、编辑、library.manage 和任何类型码都不会把这四类放开。
-# 入库管理人只在 NGS 入库记录页另走 inbound_record_closed_access，不写进下面两个工号集合。
-# 出库管理人或细胞审核人只在出库审核页另走 checkout_review_closed_access，同样不写进这两个集合。
+# 保密建库类型（混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite）显式个人权限，禁止放入权限包。
+# 入库管理人只在 NGS 入库记录页另走 inbound_record_closed_access；出库管理人或细胞审核人在出库审核页另走 checkout_review_closed_access。
 CLOSED_LIBRARY_SLICES = ("pooled_bcr", "pooled_barcode", "plasma_nano", "plasma_lite")
-CLOSED_LIBRARY_VIEW_JOBS = frozenset({"BJ1404", "BJ1405", "BJ1113", "BJ1275"})
-CLOSED_LIBRARY_EDIT_JOBS = frozenset({"BJ1404", "BJ1405"})
+CLOSED_LIBRARY_VIEW_PERMISSION = "molecular.library.closed_types.view"
+CLOSED_LIBRARY_EDIT_PERMISSION = "molecular.library.closed_types.edit"
 
 
 @dataclass(frozen=True)
 class ClosedLibraryAccess:
-    """写死工号算出来的查看/编辑切片。超级管理员不走这个对象。"""
+    """按保密建库显式权限算出来的查看/编辑切片。超级管理员不走这个对象。"""
 
     view: frozenset[str]
     edit: frozenset[str]
@@ -59,15 +59,18 @@ def closed_library_access(
     is_superuser: bool,
     job_no: str | None = None,
 ) -> ClosedLibraryAccess | None:
-    """None 表示不收窄（仅超级管理员）。权限码不参与；名单外的人查看和编辑都是空集。"""
-    del permissions
+    """None 表示不收窄（仅超级管理员）。非超级管理员仅凭显式保密建库权限放行。"""
+    del job_no
     if is_superuser:
         return None
-    job = (job_no or "").strip()
+    held = set(permissions)
     keys = frozenset(CLOSED_LIBRARY_SLICES)
-    view = keys if job in CLOSED_LIBRARY_VIEW_JOBS else frozenset()
-    edit = keys if job in CLOSED_LIBRARY_EDIT_JOBS else frozenset()
-    return ClosedLibraryAccess(view=view, edit=edit)
+    can_edit = CLOSED_LIBRARY_EDIT_PERMISSION in held
+    can_view = can_edit or CLOSED_LIBRARY_VIEW_PERMISSION in held
+    return ClosedLibraryAccess(
+        view=keys if can_view else frozenset(),
+        edit=keys if can_edit else frozenset(),
+    )
 
 
 def inbound_record_closed_access(
@@ -159,8 +162,8 @@ def closed_library_can_edit(
 
 
 def phage_ngs_sample_only(permissions: Collection[str], is_superuser: bool) -> bool:
-    """可以新建噬菌体 NGS，并且看不到她后面补的字段。超级管理员和已有类型码的人看全部。"""
-    if is_superuser:
+    """可以新建噬菌体 NGS，并且只看样品项。超级管理员、全类型码和已有噬菌体 NGS 类型码的人看全部。"""
+    if is_superuser or LIBRARY_TYPE_ALL_PERMISSION in permissions:
         return False
     return (
         PHAGE_NGS_SAMPLE_PERMISSION in permissions
@@ -194,20 +197,18 @@ def library_edit_scope(
 
 
 def library_type_scope(permissions: Collection[str], is_superuser: bool) -> frozenset[str] | None:
-    """配了其中几种的人只能看、改这些类型。七种都配上返回空集，一张工单都看不到。
-
-    超级管理员和一个都没配的人不限（None）。有噬菌体 NGS 样品码、又一个类型码都没配的人，
-    质检、删除、出库、入库和交 NGS 看不到噬菌体 NGS；列表和保存另把这一类加回来并只进出样品六项。
+    """正向并集计算建库类型范围：
+    - 超级管理员或持有 molecular.library.type.all：不限开放类型（None），即使叠加单类型角色也不收窄；
+    - 持有具体 molecular.library.type.*：返回对应类型的并集（配齐 7 种即返回全部 7 种，不再返回空集）；
+    - 未持任何类型码：兼容无类型码调用方返回 None（仅持 phage_ngs.sample 时排除噬菌体 NGS 全量列）。
     """
-    if is_superuser:
+    if is_superuser or LIBRARY_TYPE_ALL_PERMISSION in permissions:
         return None
     types = frozenset(build_type for code, build_type in LIBRARY_TYPE_PERMISSIONS.items() if code in permissions)
     if not types:
         if phage_ngs_sample_only(permissions, is_superuser):
             return frozenset(set(LIBRARY_SCOPE_TYPES) - {"phage_ngs"})
         return None
-    if types == frozenset(LIBRARY_SCOPE_TYPES):
-        return frozenset()
     return types
 
 
@@ -223,11 +224,18 @@ ACCESS = ModuleAccess(
                action="phage_ngs_sample", ui_key="molecular.library.phage_ngs.sample_button",
                parent_code="molecular.page.library", sort_order=432,
                message="没有权限新建噬菌体 NGS"),
+        data(LIBRARY_TYPE_ALL_PERMISSION, "全部开放建库类型", resource="library",
+             parent_code="molecular.page.library", sort_order=432, message="只能处理已授权的建库类型"),
         *(
-            data(code, f"限定{LIBRARY_SCOPE_TYPES[build_type]}", resource="library",
-                 parent_code="molecular.page.library", sort_order=432, message="只能处理部分建库类型")
+            data(code, f"开放{LIBRARY_SCOPE_TYPES[build_type]}", resource="library",
+                 parent_code="molecular.page.library", sort_order=432, message="只能处理已授权的建库类型")
             for code, build_type in LIBRARY_TYPE_PERMISSIONS.items()
         ),
+        data(CLOSED_LIBRARY_VIEW_PERMISSION, "查看保密建库类型（混管/浆细胞Nano·Lite）", resource="library",
+             parent_code="molecular.page.library", sort_order=432, message="没有权限查看保密建库类型"),
+        action(CLOSED_LIBRARY_EDIT_PERMISSION, "编辑保密建库类型（混管/浆细胞Nano·Lite）", resource="library",
+               action="edit", ui_key="molecular.library.closed_types.edit_button",
+               parent_code="molecular.page.library", sort_order=432, message="没有权限编辑保密建库类型"),
         page("molecular.page.library_detail", "文库构建详情", resource="library_detail",
              route_path="/molecular-cell/library-construction/result", parent_code="molecular.page.library",
              sort_order=433, message="没有权限查看文库构建详情"),
@@ -245,18 +253,19 @@ ACCESS = ModuleAccess(
         action("molecular.detection_synthesis.edit", "编辑检测与合成", resource="detection_synthesis", action="edit",
                ui_key="molecular.detection_synthesis.edit_button", parent_code="molecular.page.detection_synthesis",
                sort_order=443, message="没有权限编辑检测与合成"),
-        action("molecular.detection_synthesis.status_edit", "编辑检测与合成状态", resource="detection_synthesis",
+        action("molecular.detection_synthesis.status_edit", "编辑检测单进度与产物结果", resource="detection_synthesis",
                action="status_edit", ui_key="molecular.detection_synthesis.status_edit_button",
                parent_code="molecular.page.detection_synthesis", sort_order=456,
-               message="没有权限编辑检测与合成状态"),
+               message="没有权限操作检测单进度与产物结果"),
+        action(DETECTION_HANDOFF_PERMISSION, "检测与合成结题与交接", resource="detection_synthesis",
+               action="handoff", ui_key="molecular.detection_synthesis.handoff_button",
+               parent_code="molecular.page.detection_synthesis", sort_order=456,
+               message="没有权限结题或交接"),
         page("molecular.page.group_a", "A组抗体改造", resource="group_a",
              route_path="/molecular-cell/group-a", sort_order=444, message="没有权限访问 A组抗体改造"),
         action("molecular.group_a.edit", "编辑A组抗体改造", resource="group_a", action="edit",
                ui_key="molecular.group_a.edit_button", parent_code="molecular.page.group_a",
                sort_order=457, message="没有权限编辑 A组抗体改造"),
-        action("molecular.group_a.handoff", "A组抗体改造交接", resource="group_a", action="handoff",
-               ui_key="molecular.group_a.handoff_button", parent_code="molecular.page.group_a",
-               sort_order=445, message="没有权限交接 A组抗体改造"),
         action("molecular.group_a.place_from_synthesis", "改造单下到A组", resource="group_a", action="place",
                ui_key="molecular.group_a.place_from_synthesis_button", parent_code="molecular.page.group_a",
                sort_order=446, message="没有权限把改造单下到A组"),
@@ -291,22 +300,26 @@ ACCESS = ModuleAccess(
         action("molecular.lnp_weekly.confirm", "确认每周LNP需求", resource="lnp_weekly", action="confirm",
                ui_key="molecular.lnp_weekly.confirm_button", parent_code="molecular.page.lnp_weekly",
                sort_order=451, message="没有权限确认每周LNP需求"),
-        page("molecular.page.cell_checkout", "出库审核（旧页面码，不单独授权）", resource="library_checkout",
-             route_path="/molecular-cell/cell-checkout", sort_order=437, message="没有权限访问出库审核"),
+        action(LNP_WEEKLY_REJECT_PERMISSION, "驳回每周LNP需求", resource="lnp_weekly", action="reject",
+               ui_key="molecular.lnp_weekly.reject_button", parent_code="molecular.page.lnp_weekly",
+               sort_order=461, message="没有权限驳回每周需求"),
         action(INBOUND_VIEW_PERMISSION, "查看NGS入库记录与图片", resource="library", action="view",
                parent_code="molecular.page.library", sort_order=437, message="没有权限查看NGS入库记录"),
         action(CHECKOUT_VIEW_PERMISSION, "查看与导出细胞出库记录", resource="library_checkout", action="view",
-               parent_code="molecular.page.cell_checkout", sort_order=437, message="没有权限查看细胞出库记录"),
+               parent_code="molecular.page.library", sort_order=437, message="没有权限查看细胞出库记录"),
         action(MRNA_CHECKOUT_VIEW_PERMISSION, "查看与导出mRNA出库记录", resource="mrna_library", action="view",
-               parent_code="molecular.page.cell_checkout", sort_order=437, message="没有权限查看mRNA出库记录"),
+               parent_code="molecular.page.mrna_library", sort_order=437, message="没有权限查看mRNA出库记录"),
         action(CHECKOUT_REVIEW_PERMISSION, "库管出库审核与质控", resource="library_checkout",
                action="review", ui_key="molecular.library.cell_checkout.review_button",
-               parent_code="molecular.page.cell_checkout", sort_order=438, message="仅库管可审核出库与质控"),
+               parent_code=CHECKOUT_VIEW_PERMISSION, sort_order=438, message="仅库管可审核出库与质控"),
         page("molecular.page.primer", "引物库", resource="primer", route_path="/molecular-cell/primer-library",
              sort_order=440, message="没有权限访问引物库"),
         action("molecular.primer.edit", "编辑引物库", resource="primer", action="edit",
                ui_key="molecular.primer.edit_button", parent_code="molecular.page.primer", sort_order=441,
                message="没有权限编辑引物库"),
+        action(TOTAL_ADMIN_PERMISSION, "分子与细胞总管理人", resource="library", action="manage",
+               ui_key="molecular.total_admin_button", parent_code=None,
+               sort_order=469, message="没有分子与细胞总管理人权限"),
         action("molecular.primer.manage", "引物库模块管理人", resource="primer", action="manage",
                ui_key="molecular.primer.manage_button", parent_code="molecular.page.primer",
                sort_order=470, message="没有引物库模块管理人权限"),
@@ -323,7 +336,7 @@ ACCESS = ModuleAccess(
                ui_key="molecular.library_inbound.manage_button", parent_code="molecular.page.library",
                sort_order=472, message="没有NGS入库记录模块管理人权限"),
         action(CHECKOUT_MANAGE_PERMISSION, "出库审核模块管理人", resource="library_checkout", action="manage",
-               ui_key="molecular.cell_checkout.manage_button", parent_code="molecular.page.cell_checkout",
+               ui_key="molecular.cell_checkout.manage_button", parent_code=CHECKOUT_VIEW_PERMISSION,
                sort_order=473, message="没有出库审核模块管理人权限"),
         action("molecular.transfection.manage", "转染与表达模块管理人", resource="transfection", action="manage",
                ui_key="molecular.transfection.manage_button", parent_code="molecular.page.transfection",
@@ -338,13 +351,9 @@ ACCESS = ModuleAccess(
         action("molecular.group_b.manage", "B组构建模块管理人", resource="group_b", action="manage",
                ui_key="molecular.group_b.manage_button", parent_code="molecular.page.group_b",
                sort_order=477, message="没有B组构建模块管理人权限"),
-        action("molecular.lnp.manage", "LNP-mRNA抗原制备模块管理人", resource="lnp_order", action="manage",
-               ui_key="molecular.lnp.manage_button", parent_code="molecular.page.lnp_order",
-               sort_order=478, message="没有LNP-mRNA抗原制备模块管理人权限"),
         action("molecular.lnp_weekly.manage", "每周需求推送管理人", resource="lnp_weekly", action="manage",
                ui_key="molecular.lnp_weekly.manage_button", parent_code="molecular.page.lnp_weekly",
                sort_order=481, message="没有每周需求推送管理人权限"),
-        # 只登记，不进角色包。不能改备注，不进未读，不能代替编辑。
         action("molecular.lnp_order.manage", "抗原LNP下单管理人", resource="lnp_order", action="manage",
                ui_key="molecular.lnp_order.manage_button", parent_code="molecular.page.lnp_order",
                sort_order=482, message="没有抗原LNP下单管理人权限"),

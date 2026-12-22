@@ -4,12 +4,21 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func, inspect, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import BusinessError, NotFoundError
 from integrations import affinity_bind
 from models.discovery import TargetProjectStatistics
+from models.system import (
+    SysPermissionBundle,
+    SysPermissionBundleItem,
+    SysRole,
+    SysRolePermissionBundle,
+    SysUser,
+    SysUserPermissionOverride,
+    SysUserRole,
+)
 from models.target import Target
 from modules.discovery.package_stats import files, headers, snapshots
 from utils.clock import now_local
@@ -24,7 +33,60 @@ PROJECT_STATUSES = (
     "可补已挑未出结果",
     "已上机未挑选",
 )
-HANDLERS = ("张琳", "汪梦俊", "苏正凤", "纪鑫")
+DEFAULT_HANDLERS = ("张琳", "汪梦俊", "苏正凤", "纪鑫")
+HANDLERS = DEFAULT_HANDLERS
+PACKAGE_STATS_EDIT_PERMISSION = "discovery.package_stats.edit"
+
+
+def list_handlers(db: Session) -> list[str]:
+    """动态查询持有 discovery.package_stats.edit 的在职启用人员；未建权限表或为空时回退默认名单。"""
+    inspector = inspect(db.connection())
+    required_tables = (
+        SysUser.__tablename__,
+        SysRole.__tablename__,
+        SysUserRole.__tablename__,
+        SysPermissionBundle.__tablename__,
+        SysPermissionBundleItem.__tablename__,
+        SysRolePermissionBundle.__tablename__,
+        SysUserPermissionOverride.__tablename__,
+    )
+    if not all(inspector.has_table(t) for t in required_tables):
+        return list(DEFAULT_HANDLERS)
+    via_role = (
+        select(SysUserRole.user_id)
+        .join(SysRole, SysRole.id == SysUserRole.role_id)
+        .join(SysRolePermissionBundle, SysRolePermissionBundle.role_id == SysRole.id)
+        .join(SysPermissionBundle, SysPermissionBundle.code == SysRolePermissionBundle.bundle_code)
+        .join(SysPermissionBundleItem, SysPermissionBundleItem.bundle_code == SysPermissionBundle.code)
+        .where(
+            SysRole.status == "active",
+            SysPermissionBundle.status == "active",
+            SysPermissionBundleItem.permission_code == PACKAGE_STATS_EDIT_PERMISSION,
+        )
+    )
+    via_allow = select(SysUserPermissionOverride.user_id).where(
+        SysUserPermissionOverride.permission_code == PACKAGE_STATS_EDIT_PERMISSION,
+        SysUserPermissionOverride.effect == "allow",
+    )
+    denied = select(SysUserPermissionOverride.user_id).where(
+        SysUserPermissionOverride.permission_code == PACKAGE_STATS_EDIT_PERMISSION,
+        SysUserPermissionOverride.effect == "deny",
+    )
+    names = db.scalars(
+        select(SysUser.display_name)
+        .where(
+            SysUser.status == "active",
+            SysUser.employment_status != "resigned",
+            SysUser.is_superuser.is_(False),
+            or_(SysUser.id.in_(via_role), SysUser.id.in_(via_allow)),
+            SysUser.id.not_in(denied),
+        )
+        .order_by(SysUser.id)
+    ).all()
+    cleaned = list(dict.fromkeys(str(name).strip() for name in names if str(name or "").strip()))
+    if not cleaned:
+        return list(DEFAULT_HANDLERS)
+    return [h for h in DEFAULT_HANDLERS if h in cleaned] + [h for h in cleaned if h not in DEFAULT_HANDLERS]
 CONFIRMED = frozenset({"SUCCESS", "NO_DATA"})
 COUNT_FIELDS = affinity_bind.COUNT_FIELDS
 DEFAULT_SORT_FIELD = "human_existing_package_count"
@@ -304,8 +366,9 @@ def save_business(db: Session, payload: dict) -> dict:
     handler = None
     if "handler" in payload:
         handler = str(payload.get("handler") or "").strip()
-        if handler and handler not in HANDLERS:
-            raise BusinessError("处理人只能选张琳、汪梦俊、苏正凤、纪鑫")
+        allowed_handlers = list_handlers(db)
+        if handler and handler not in allowed_handlers:
+            raise BusinessError(f"处理人只能选{'、'.join(allowed_handlers)}")
     expedite = _expedite(payload.get("expedite")) if "expedite" in payload else None
     reopen = str(payload.get("immune_reopen") or "").strip() or None if "immune_reopen" in payload else None
     if "human_expected_package_count" in payload:

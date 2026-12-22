@@ -554,17 +554,17 @@ class NgsTests(DbTestCase):
         )
 
         perms["codes"] = frozenset({"molecular.library.manage", "molecular.library.type.plasma_ngs"})
-        # 浆细胞 Nano 不认管理人码和类型码。没有四个工号按不存在；纪鑫只能看，不能交。
+        # 浆细胞 Nano 不认管理人码和类型码。未授封闭文库权限按不存在；仅有封闭查看码只能看，不能交。
         self.assertEqual(
             client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]}).status_code,
             404,
         )
-        job["no"] = "BJ1113"
+        perms["codes"] = frozenset({"molecular.library.manage", "molecular.library.type.plasma_ngs", "molecular.library.closed_types.view"})
         self.assertEqual(
             client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]}).status_code,
             403,
         )
-        job["no"] = "BJ1404"
+        perms["codes"] = frozenset({"molecular.total_admin", "molecular.library.closed_types.edit"})
         from models.molecular_cell import MolecularMenuPending
         from modules.molecular_cell.menu_unread import service as unread_service
         MolecularMenuPending.__table__.create(self.db.get_bind(), checkfirst=True)

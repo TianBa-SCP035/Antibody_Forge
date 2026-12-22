@@ -13,6 +13,7 @@ from modules.molecular_cell.group_b import service
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import can_manage, require_module_manage, touches_manage
 from modules.molecular_cell.order_list_headers import ColumnValuesRequest
+from modules.molecular_cell.permissions import TOTAL_ADMIN_PERMISSION
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.group_b"
@@ -132,7 +133,7 @@ def batch_save_orders(
     return success(result)
 
 
-@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="B组直接结题")])
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="B组直接结题")])
 def conclude_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
@@ -144,7 +145,7 @@ def conclude_order(
     return success(result)
 
 
-@router.post("/close", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="B组结题")])
+@router.post("/close", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="B组结题")])
 def close_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
@@ -156,7 +157,7 @@ def close_order(
     return success(result)
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="删除B组抗原细胞系质粒构建")])
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="删除B组抗原细胞系质粒构建")])
 def delete_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),

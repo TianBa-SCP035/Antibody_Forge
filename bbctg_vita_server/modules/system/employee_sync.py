@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import func, inspect, or_, select, text
 from sqlalchemy.orm import Session
 
-from models.system import SysUser
+from models.system import SysUser, SysUserPermissionOverride, SysUserRole
 from modules.auth.security import hash_password
 from utils.filter_values import clean_field_text
 
@@ -83,11 +83,13 @@ def sync_employee_profiles(db: Session, employee_db: Session, *, dry_run: bool =
             "ambiguous_local_user": 0,
         },
         "disabled_on_resignation": 0,
+        "revoked_permissions_on_resignation": 0,
     }
 
     processed_users: set[int] = set()
     used_employees: set[int] = set()
     ambiguous_openids: set[str] = set()
+    resigned_users: list[SysUser] = []
 
     def mark_updated(user: SysUser, employee: ExternalEmployee, changed: bool, disabled_account: bool) -> None:
         processed_users.add(id(user))
@@ -96,6 +98,7 @@ def sync_employee_profiles(db: Session, employee_db: Session, *, dry_run: bool =
             result["updated"] += 1
         if disabled_account:
             result["disabled_on_resignation"] += 1
+            resigned_users.append(user)
 
     for openid, group in _group_by(external_employees, lambda item: item.openid or None).items():
         chosen = _choose_openid_employee(group)
@@ -203,11 +206,33 @@ def sync_employee_profiles(db: Session, employee_db: Session, *, dry_run: bool =
         used_employees.add(id(employee))
         result["created"] += 1
 
+    if resigned_users:
+        result["revoked_permissions_on_resignation"] = _revoke_resigned_user_permissions(db, resigned_users)
+
     if dry_run:
         db.rollback()
     else:
         db.commit()
     return result
+
+
+def _revoke_resigned_user_permissions(db: Session, users: list[SysUser]) -> int:
+    user_ids = [int(user.id) for user in users if user.id is not None]
+    if not user_ids:
+        return 0
+    inspector = inspect(db.connection())
+    revoked_users: set[int] = set()
+    if inspector.has_table(SysUserRole.__tablename__):
+        for row in db.scalars(select(SysUserRole).where(SysUserRole.user_id.in_(user_ids))).all():
+            revoked_users.add(row.user_id)
+            db.delete(row)
+    if inspector.has_table(SysUserPermissionOverride.__tablename__):
+        for row in db.scalars(
+            select(SysUserPermissionOverride).where(SysUserPermissionOverride.user_id.in_(user_ids))
+        ).all():
+            revoked_users.add(row.user_id)
+            db.delete(row)
+    return len(revoked_users)
 
 
 def _load_external_employees(employee_db: Session) -> list[ExternalEmployee]:

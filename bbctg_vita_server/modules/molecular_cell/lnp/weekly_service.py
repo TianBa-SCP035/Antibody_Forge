@@ -84,10 +84,8 @@ STATUS_OPTIONS = (STATUS_OPEN, STATUS_DONE)
 # 方案行删除时新插入的每周行。首次确认要抄下单脂质。驳回会清掉确认人，不会带这个记号。
 DELETE_INSERT_MARK = "handoff-delete-insert"
 HANDOFF_REMARK_STUB = "handoff-remark|"
-# 显示名已核对唯一：杨静 id 42 / BJ1404，梁晓东 id 863 / BJ2300。
-CONFIRMED_ONLY_NAMES = frozenset({"杨静", "梁晓东"})
-# 驳回只认工号，各一条在职账号。不新建权限码，也不看 molecular.lnp.manage。
-REJECT_JOB_NOS = frozenset({"BJ1404", "BJ2300", "BJ1308"})
+REJECT_PERMISSION = "molecular.lnp_weekly.reject"
+WEEKLY_MANAGE_PERMISSION = "molecular.lnp_weekly.manage"
 HANDOVER_SUFFIX = "LNP-mRNA交接单"
 _BARE_PREP_VOLUME = re.compile(r"^(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)$")
 MISSING_ROW = "每周需求不存在"
@@ -226,8 +224,13 @@ def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]
     return {"created": created, "updated": updated, "unchanged": unchanged, "removed": removed}
 
 
-def sees_confirmed_only(name: str | None) -> bool:
-    return (name or "").strip() in CONFIRMED_ONLY_NAMES
+def sees_confirmed_only(context: Any = None) -> bool:
+    if context is None:
+        return False
+    holds = getattr(context, "holds", None)
+    if callable(holds):
+        return bool(holds(WEEKLY_MANAGE_PERMISSION))
+    return False
 
 
 HEADER_COLUMNS = {
@@ -510,14 +513,21 @@ def _confirmed_only_page(db: Session, filters: list[Any], payload: dict[str, Any
     return {"items": items, "total": total, "page": page, "limit": limit}
 
 
-def get_list(db: Session, data: dict[str, Any], viewer: str | None = None, *, refresh: bool = True) -> dict[str, Any]:
+def get_list(
+    db: Session,
+    data: dict[str, Any],
+    viewer: str | None = None,
+    *,
+    refresh: bool = True,
+    manager_view: bool = False,
+) -> dict[str, Any]:
     payload = data or {}
     monday = parse_week_start(payload.get("week_start"))
     if refresh:
         fill_blank_owners(db, monday)
         refresh_week_yield(db, monday)
     filters = _filters(payload, monday, viewer)
-    if sees_confirmed_only(viewer):
+    if manager_view:
         result = _confirmed_only_page(db, filters, payload)
     else:
         result = paginate_select(
@@ -530,7 +540,7 @@ def get_list(db: Session, data: dict[str, Any], viewer: str | None = None, *, re
             clamp_page=True,
             stats=_stats(db, payload, monday, viewer),
         )
-    if sees_confirmed_only(viewer):
+    if manager_view:
         result["stats"] = _stats(db, payload, monday, viewer)
         result["progress"] = week_progress(db, monday)
     shown = result.get("items") or []
@@ -735,13 +745,18 @@ def delete_row(db: Session, row_id: int) -> dict[str, int]:
     return {"id": deleted_id}
 
 
-def can_reject_weekly(job_no: str | None) -> bool:
-    return (job_no or "").strip() in REJECT_JOB_NOS
+def can_reject_weekly(context: Any) -> bool:
+    if context is None:
+        return False
+    holds = getattr(context, "holds", None)
+    if callable(holds):
+        return bool(holds(WEEKLY_MANAGE_PERMISSION, REJECT_PERMISSION))
+    return False
 
 
-def reject_row(db: Session, row_id: int, *, job_no: str | None = None) -> dict[str, Any]:
+def reject_row(db: Session, row_id: int, *, can_reject: bool = False) -> dict[str, Any]:
     """已确认改回待确认。确认人和确认时间清掉。不删行，不另起一行，其它列不动。"""
-    if not can_reject_weekly(job_no):
+    if not can_reject:
         raise ForbiddenError("没有权限驳回每周需求")
     row = db.scalar(select(_W).where(_W.id == row_id).with_for_update())
     if row is None:

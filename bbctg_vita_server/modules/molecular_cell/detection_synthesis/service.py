@@ -98,14 +98,13 @@ DISPLAY_OPTIONS = (
 _SYNC_REPLACED = frozenset({PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_FINISHED})
 _SCREEN_PROGRESS = frozenset({PROGRESS_AWAIT, PROGRESS_TESTING})
 _WORKBENCH_CLOSE_PROGRESS = frozenset({DISPLAY_FINISHED, STATUS_CLOSED})
-# 按钮按工号，不改账号权限，也不把管理人码当成这三颗按钮。
-SCREEN_OPERATOR_JOBS = frozenset({"BJ1275", "BJ2831"})
-LIST_HANDOFF_JOBS = frozenset({"BJ1404", "BJ0289", "BJ2383", "BJ3149"})
-LIST_DELETE_JOBS = frozenset({"BJ1404", "BJ0289"})
-SCREEN_DENIED = "只有苏正凤、郑海含能操作检测单"
+# 检测单产物与进度走 status_edit（实际持码，不靠总管理或超管全码兜底）；列表结题/交接走 handoff 或管理人；列表删除走管理人。
+STATUS_OPERATOR_PERMISSION = "molecular.detection_synthesis.status_edit"
+HANDOFF_OPERATOR_PERMISSION = "molecular.detection_synthesis.handoff"
+SCREEN_DENIED = "没有权限操作检测单产物与结果"
 LIST_HANDOFF_DENIED = "没有权限结题或交接"
 LIST_DELETE_DENIED = "没有权限删除"
-PROGRESS_DENIED = "只有苏正凤、郑海含能改待检测、检测中、检测完成"
+PROGRESS_DENIED = "没有权限修改待检测、检测中、检测完成进度"
 PROGRESS_LOCKED = "这张检测单已经结题或交接，不能再改进度"
 FILE_KIND_SUFFIXES = {
     "abi": {".ab1", ".abi"},
@@ -325,20 +324,28 @@ def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
     return row
 
 
-def _job_no(context: Any) -> str:
-    return str(getattr(context, "job_no", "") or "").strip()
+def _holds(context: Any, *codes: str, include_total_admin: bool = True) -> bool:
+    holds = getattr(context, "holds", None)
+    if callable(holds):
+        return bool(holds(*codes, include_total_admin=include_total_admin))
+    if getattr(context, "is_superuser", False):
+        return False
+    perms = set(getattr(context, "permissions", ()) or ())
+    if not perms.isdisjoint(codes):
+        return True
+    return bool(include_total_admin and "molecular.total_admin" in perms)
 
 
 def is_screen_operator(context: Any) -> bool:
-    return _job_no(context) in SCREEN_OPERATOR_JOBS
+    return _holds(context, STATUS_OPERATOR_PERMISSION, include_total_admin=False)
 
 
 def is_list_handoff_operator(context: Any) -> bool:
-    return _job_no(context) in LIST_HANDOFF_JOBS
+    return _holds(context, HANDOFF_OPERATOR_PERMISSION, "molecular.detection_synthesis.manage", include_total_admin=True)
 
 
 def is_list_delete_operator(context: Any) -> bool:
-    return _job_no(context) in LIST_DELETE_JOBS
+    return _holds(context, "molecular.detection_synthesis.manage", include_total_admin=True)
 
 
 def require_screen_operator(context: Any) -> None:

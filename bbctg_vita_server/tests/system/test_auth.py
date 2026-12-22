@@ -98,8 +98,8 @@ class PermissionResolutionTests(DbTestCase):
         self.db.commit()
         self.assertTrue(build_user_context(self.db, self.user).allows(code))
 
-    def test_holder_job_is_limited_to_its_module_and_never_substitutes_for_review(self):
-        manager = UserContext(42, "manager", "manager", [], [], job_no=" BJ1404 ")
+    def test_holder_admin_is_limited_to_its_module_and_never_substitutes_for_review(self):
+        manager = UserContext(42, "manager", "manager", [], ["molecular.total_admin"])
         code = "molecular.cell_checkout.manage"
         review = "molecular.library.cell_checkout.review"
         require_holder(code, review).dependency(manager)
@@ -342,4 +342,31 @@ class PermissionRegistryIntegrityTests(unittest.TestCase):
         }
         missing_in_sql = sorted(model_tables - sql_tables)
         self.assertEqual(missing_in_sql, [])
+
+    def test_bundle_rejects_forbidden_personal_only_codes(self):
+        from modules.registry import BUNDLE_FORBIDDEN_CODES
+        from modules.system import service as system_service
+
+        self.assertEqual(
+            BUNDLE_FORBIDDEN_CODES,
+            frozenset({
+                "molecular.total_admin",
+                "molecular.library.closed_types.view",
+                "molecular.library.closed_types.edit",
+                "discovery.synthesis_progress.view_positive_rate",
+            }),
+        )
+        for forbidden_code in sorted(BUNDLE_FORBIDDEN_CODES):
+            with self.subTest(code=forbidden_code), self.assertRaises(ValueError):
+                system_service.save_permission_bundle(
+                    None,
+                    {
+                        "code": "pkg_test_forbidden",
+                        "name": "测试包",
+                        "module": "molecular",
+                        "status": "active",
+                        "permission_codes": ["molecular.page.library", forbidden_code],
+                    },
+                )
+
 

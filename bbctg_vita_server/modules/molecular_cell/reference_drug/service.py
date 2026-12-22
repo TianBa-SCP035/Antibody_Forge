@@ -98,7 +98,6 @@ BATCH_EDITABLE = (*PAGE_FIELDS, *TIME_FIELDS, *OWNER_FIELDS, "remark")
 _ACTION_KEYS = frozenset({"mark_started", "mark_finished"})
 _BATCH_ALLOWED_KEYS = frozenset({"id", "_expected", *BATCH_EDITABLE})
 MAX_BATCH_SAVE_ITEMS = 500
-ORDER_EDITORS = frozenset({"杨静", "王雅洁"})
 PROJECT_LEVELS = frozenset({"普通", "加急"})
 DATETIME_LABELS = {
     "synthesis_started_at": "合成开始时间",
@@ -240,13 +239,15 @@ def _guard(
     mark_time: bool = False,
     can_manage_time: bool | None = None,
     can_manage_remark: bool = True,
+    can_edit_order: bool = False,
 ) -> None:
-    """下单人仍只认杨静、王雅洁。备注只给模块管理人和总管理。合成时间同样只给管理人。"""
+    """下单人需同时具备编辑权限与模块管理人/总管理权限。备注和合成时间只给模块管理人和总管理。"""
+    del actor
     allowed_time = can_edit if can_manage_time is None else can_manage_time
     if (mark_time or any(key in payload for key in TIME_FIELDS)) and not allowed_time:
         raise ForbiddenError("没有权限修改合成时间")
-    if any(key in payload for key in OWNER_FIELDS) and _actor(actor) not in ORDER_EDITORS:
-        raise ForbiddenError("只有杨静或王雅洁能改下单人")
+    if any(key in payload for key in OWNER_FIELDS) and not can_edit_order:
+        raise ForbiddenError("没有权限修改下单人")
     if "remark" in payload:
         reject_remark_change(can_manage_remark, row.remark, _remark(payload.get("remark")))
 
@@ -368,6 +369,7 @@ def _prepare_existing_updates(
     can_edit: bool,
     can_manage_time: bool | None,
     can_manage_remark: bool,
+    can_edit_order: bool = False,
     mark_started: bool = False,
     mark_finished: bool = False,
     enforce_edit: bool = False,
@@ -382,6 +384,7 @@ def _prepare_existing_updates(
         mark_time=mark_started or mark_finished,
         can_manage_time=can_manage_time,
         can_manage_remark=can_manage_remark,
+        can_edit_order=can_edit_order,
     )
     updates = _collect(payload, owner=True)
     starting = mark_started or (
@@ -423,11 +426,12 @@ def save(
     can_edit: bool = True,
     can_manage_time: bool | None = None,
     can_manage_remark: bool = True,
+    can_edit_order: bool = False,
 ) -> dict[str, Any]:
     """新建是等待合成，要有编辑权限。内部编号和状态不接受客户端改写。
 
     靶点、抗体、重轻链和项目等级由路由校验编辑权限。合成时间只给该模块管理人和总管理。
-    下单人只有杨静或王雅洁能改。下单时间只在新建时写成当时，之后请求里带了也丢掉。
+    下单人由同时具备编辑权限和模块管理人/总管理权限的账号修改。下单时间只在新建时写成当时，之后请求里带了也丢掉。
     备注只给模块管理人和总管理，没改内容不算改。请求里没带的字段保持原值。只改备注时不动下单人、下单时间、合成时间和状态。
     写入非空的合成结束时间时，状态改为已入库。
     """
@@ -464,6 +468,7 @@ def save(
             can_edit=can_edit,
             can_manage_time=can_manage_time,
             can_manage_remark=can_manage_remark,
+            can_edit_order=can_edit_order,
             mark_started=mark_started,
             mark_finished=mark_finished,
             enforce_edit=False,
@@ -487,6 +492,7 @@ def batch_save(
     can_edit: bool = True,
     can_manage_time: bool | None = None,
     can_manage_remark: bool = True,
+    can_edit_order: bool = False,
     commit: bool = True,
 ) -> dict[str, Any]:
     parsed_items, row_ids = parse_batch_items(
@@ -515,6 +521,7 @@ def batch_save(
             can_edit=can_edit,
             can_manage_time=can_manage_time,
             can_manage_remark=can_manage_remark,
+            can_edit_order=can_edit_order,
             mark_started=False,
             mark_finished=False,
             enforce_edit=True,

@@ -1384,10 +1384,10 @@ class GroupAHttpPermissionTests(DbTestCase):
                 ({page}, {}, 403),
                 ({edit}, {}, 403),
                 ({manage}, {}, 403),
-                ({page, "molecular.group_a.handoff", "molecular.group_a.place_from_synthesis"}, {}, 403),
+                ({page, "molecular.group_a.place_from_synthesis"}, {}, 403),
                 ({page, edit}, {}, 200),
                 ({page, manage}, {}, 200),
-                ({page}, {"job_no": "BJ1404"}, 200),
+                ({page, "molecular.total_admin"}, {}, 200),
                 (set(), {"is_superuser": True}, 200),
             ):
                 with self.subTest(codes=codes, identity=identity):
@@ -1460,15 +1460,13 @@ class GroupAHttpPermissionTests(DbTestCase):
             response = editor.post(f"/api/molecular-cell/group-a{path}", json=payload)
             self.assertEqual(response.status_code, 403, path)
 
-        handoff = self._make_client({"molecular.group_a.handoff"})
-        still_blocked = handoff.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": 1})
-        self.assertEqual(still_blocked.status_code, 403)
+        place_only = self._make_client({"molecular.group_a.place_from_synthesis"})
         for path, payload in (
             ("/conclude", {"id": 99999}),
             ("/handoff_transfection", {"id": 99999}),
             ("/delete", {"id": 99999}),
         ):
-            response = handoff.post(f"/api/molecular-cell/group-a{path}", json=payload)
+            response = place_only.post(f"/api/molecular-cell/group-a{path}", json=payload)
             self.assertEqual(response.status_code, 403, path)
         manage = self._make_client({"molecular.group_a.manage"})
         for path, payload in (
@@ -1595,7 +1593,7 @@ class GroupAHttpPermissionTests(DbTestCase):
         superuser = self._make_client(set(), is_superuser=True)
         manage_only = self._make_client({manage})
         page_manage = self._make_client({page, manage})
-        total_admin = self._make_client({page}, job_no="BJ1404")
+        total_admin = self._make_client({page, "molecular.total_admin"})
 
         first = editor.post("/api/molecular-cell/group-a/save", json={"project_code": "P1"}).json()["data"]
         second = editor.post("/api/molecular-cell/group-a/save", json={"project_code": "P2"}).json()["data"]
@@ -1604,7 +1602,7 @@ class GroupAHttpPermissionTests(DbTestCase):
             set(),
             {page},
             {edit},
-            {page, "molecular.group_a.handoff", "molecular.group_a.place_from_synthesis"},
+            {page, "molecular.group_a.place_from_synthesis"},
         ):
             with self.subTest(denied_perms=denied_perms):
                 client = self._make_client(denied_perms)

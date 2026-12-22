@@ -46,7 +46,7 @@ function loadOptions(filename, services = {}) {
       workbenchDrawerMixin,
       useDrawerRouteGuard,
       groupDetectionFiles,
-      useUserStore: () => ({ userInfo: { realName: '甲', jobNo: 'BJ1404' } }),
+      useUserStore: () => ({ userInfo: { realName: '甲', accessCodes: ['molecular.total_admin'] } }),
       useAccessStore: () => ({ accessCodes: [] }),
       hasAccessCode: () => true,
       canManageModule: () => true,

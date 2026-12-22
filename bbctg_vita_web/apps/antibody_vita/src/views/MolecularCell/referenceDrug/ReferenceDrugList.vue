@@ -271,7 +271,6 @@ const CELL_KEYS = [
   'project_level',
   'remark',
 ]
-const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 
 function storedValue(value) {
   return value == null || value === '' ? null : value
@@ -387,9 +386,7 @@ export default {
       return hasAccessCode(useUserStore().userInfo, REFERENCE_DRUG_EDIT)
     },
     canEditOrder() {
-      const info = useUserStore().userInfo || {}
-      const name = String(info.realName || info.username || '').trim()
-      return this.canEdit && ORDER_EDITORS.has(name)
+      return this.canEdit && this.canManage
     },
     canManage() {
       return canManageModule(useUserStore().userInfo, 'molecular.reference_drug.manage')
@@ -437,7 +434,7 @@ export default {
     sheetCellLockReason(_row, key) {
       const readonly = this.sheetReadonlyLockReason?.(key)
       if (readonly) return readonly
-      if (key === 'ordered_by') return this.canEditOrder ? '' : '只有杨静或王雅洁能改下单人'
+      if (key === 'ordered_by') return this.canEditOrder ? '' : '没有权限修改下单人'
       if (key === 'remark') {
         if (!this.remarkMax) return '备注当前不可填写'
         return this.canManage ? '' : '你没有权限修改备注'

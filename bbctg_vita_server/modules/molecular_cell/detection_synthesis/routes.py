@@ -29,7 +29,9 @@ PAGE_PERMISSION = "molecular.page.detection_synthesis"
 WORKBENCH_PAGE = "discovery.page.workbench"
 EDIT_PERMISSION = "molecular.detection_synthesis.edit"
 STATUS_PERMISSION = "molecular.detection_synthesis.status_edit"
+HANDOFF_PERMISSION = "molecular.detection_synthesis.handoff"
 MANAGE_PERMISSION = "molecular.detection_synthesis.manage"
+TOTAL_ADMIN_PERMISSION = "molecular.total_admin"
 _DATE_KEYS = ("test_sent_on", "synthesis_on")
 
 
@@ -185,7 +187,7 @@ def _save_access(context: UserContext, items: list[dict]) -> tuple[bool, list[in
     return manages, managed_ids
 
 
-@router.post("/save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="保存检测与合成")])
+@router.post("/save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="保存检测与合成")])
 def save_order(
     data: SaveRequest,
     db: Session = Depends(get_db),
@@ -199,7 +201,7 @@ def save_order(
     return success(result)
 
 
-@router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="批量保存检测与合成")])
+@router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="批量保存检测与合成")])
 def batch_save_orders(
     data: BatchSaveRequest,
     db: Session = Depends(get_db),
@@ -213,7 +215,7 @@ def batch_save_orders(
     return success(result)
 
 
-@router.post("/stamp", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="填写检测送测或合成日期")])
+@router.post("/stamp", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="填写检测送测或合成日期")])
 def stamp_date(
     data: StampRequest,
     db: Session = Depends(get_db),
@@ -225,7 +227,7 @@ def stamp_date(
     return success(result)
 
 
-@router.post("/conclude", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="检测与合成结题")])
+@router.post("/conclude", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, HANDOFF_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="检测与合成结题")])
 def conclude_order(
     data: ConcludeRequest,
     db: Session = Depends(get_db),
@@ -240,7 +242,7 @@ def conclude_order(
     return success(result)
 
 
-@router.post("/delete", dependencies=[require(PAGE_PERMISSION), audit(permission_action(MANAGE_PERMISSION, "删除检测与合成"))])
+@router.post("/delete", dependencies=[require(PAGE_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION), audit(permission_action(MANAGE_PERMISSION, "删除检测与合成"))])
 def delete_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
@@ -252,7 +254,7 @@ def delete_order(
     return success(result)
 
 
-@router.post("/handoff_plasmid", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="检测与合成交接")])
+@router.post("/handoff_plasmid", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, HANDOFF_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, audit="检测与合成交接")])
 def handoff_plasmid(
     data: HandoffRequest,
     db: Session = Depends(get_db),

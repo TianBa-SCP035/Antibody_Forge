@@ -5,7 +5,7 @@ import {
   canHold, canReviewAsHolder, canViewManaged, CELL_CHECKOUT_READ, CELL_CHECKOUT_VIEW,
   CHECKOUT_MANAGE, CHECKOUT_READ, INBOUND_MANAGE, INBOUND_READ, INBOUND_VIEW,
   LIBRARY_CHECKOUT_REVIEW, MRNA_CHECKOUT_READ, MRNA_CHECKOUT_VIEW, MRNA_REVIEW,
-  routeAccessRoles, TOTAL_ADMIN_MENU_MARK,
+  routeAccessRoles, TOTAL_ADMIN_PERMISSION,
 } from '../utils/molecularManage.ts'
 import { paintUnread, unreadKey } from './molecular-badges.ts'
 import { canAccessRoutePath } from './routeAccess.ts'
@@ -58,13 +58,13 @@ test('没有未读和未读数不变的菜单不会重复写入，变化时只�
 
 test('路由、入口和审核动作区分管理人、总管理与超管', () => {
   for (const user of [
-    { job_no: ' BJ1404 ' },
-    { isSuperuser: true, accessCodes: [...CHECKOUT_READ, INBOUND_MANAGE] },
+    { accessCodes: [TOTAL_ADMIN_PERMISSION] },
+    { isSuperuser: true, accessCodes: [...CHECKOUT_READ, INBOUND_MANAGE, TOTAL_ADMIN_PERMISSION] },
     { is_superuser: true },
     { accessCodes: [CELL_CHECKOUT_VIEW] },
     { accessCodes: [MRNA_CHECKOUT_VIEW] },
     { accessCodes: [INBOUND_VIEW] },
-    { roles: [TOTAL_ADMIN_MENU_MARK], accessCodes: [] },
+    { job_no: ' BJ1404 ', accessCodes: [] },
     { accessCodes: [MRNA_REVIEW] },
     { accessCodes: [INBOUND_MANAGE] },
   ]) {

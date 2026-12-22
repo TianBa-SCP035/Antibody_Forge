@@ -1,6 +1,6 @@
 """各模块管理人。码只登记，不放进角色包。
 
-总管理是杨静（工号 BJ1404）。她不另拿模块管理人码，各模块的开始、结束、删除、交接她都能点。
+总管理持有 molecular.total_admin，不另拿各子模块管理人码，各模块的开始、结束、删除、交接都能点（出库审核除外）。
 超级管理员不会因为拥有全部权限码而变成模块管理人。
 """
 
@@ -11,18 +11,14 @@ from modules.auth.permissions import UserContext, permission_denied
 from modules.molecular_cell.permissions import (
     CHECKOUT_MANAGE_PERMISSION,
     INBOUND_MANAGE_PERMISSION,
-    TOTAL_ADMIN_JOB_NO,
+    TOTAL_ADMIN_PERMISSION,
     library_manage_types,
     library_type_scope,
 )
 
 REMARK_DENIED = "没有权限修改备注"
 
-# 菜单键 → 该模块的管理人码。未读和备注只认这张表。
-# LNP 三页未读仍共用 molecular.lnp.manage。
-# 下单的带出、四个日期和删除另认 molecular.lnp_order.manage。
-# mRNA 库删除另认 molecular.mrna_library.manage。
-# 每周删除另认 molecular.lnp_weekly.manage，不写进这张表。
+# 菜单键 → 该模块的管理人码。未读、备注和管理操作统一认这张表。
 MANAGE_CODE = {
     "primer": "molecular.primer.manage",
     "library": "molecular.library.manage",
@@ -32,15 +28,15 @@ MANAGE_CODE = {
     "detection_synthesis": "molecular.detection_synthesis.manage",
     "group_a": "molecular.group_a.manage",
     "group_b": "molecular.group_b.manage",
-    "lnp_order": "molecular.lnp.manage",
-    "mrna_library": "molecular.lnp.manage",
-    "lnp_weekly": "molecular.lnp.manage",
+    "lnp_order": "molecular.lnp_order.manage",
+    "mrna_library": "molecular.mrna_library.manage",
+    "lnp_weekly": "molecular.lnp_weekly.manage",
     "reference_drug": "molecular.reference_drug.manage",
 }
 
 
 def is_total_admin(context: UserContext) -> bool:
-    return (context.job_no or "").strip() == TOTAL_ADMIN_JOB_NO
+    return not context.is_superuser and TOTAL_ADMIN_PERMISSION in context.permissions
 
 
 def library_manage_scope(context: UserContext) -> frozenset[str] | None:
@@ -62,8 +58,8 @@ def library_manage_scope(context: UserContext) -> frozenset[str] | None:
     return frozenset()
 
 
-ORDER_MANAGE_CODE = "molecular.lnp_order.manage"
-MRNA_MANAGE_CODE = "molecular.mrna_library.manage"
+ORDER_MANAGE_CODE = MANAGE_CODE["lnp_order"]
+MRNA_MANAGE_CODE = MANAGE_CODE["mrna_library"]
 
 
 def can_manage(context: UserContext, module_key: str) -> bool:
@@ -72,13 +68,13 @@ def can_manage(context: UserContext, module_key: str) -> bool:
 
 
 def can_manage_order(context: UserContext) -> bool:
-    """下单的带出、四个日期和删除。超级管理员不算。备注和未读不走这里。"""
-    return context.holds(ORDER_MANAGE_CODE, MANAGE_CODE["lnp_order"])
+    """下单的带出、四个日期、备注和删除。超级管理员不算。"""
+    return can_manage(context, "lnp_order")
 
 
 def can_manage_mrna(context: UserContext) -> bool:
-    """mRNA 库删除。超级管理员不算。入库、保存、出库、质控、备注和未读不走这里。"""
-    return context.holds(MRNA_MANAGE_CODE, MANAGE_CODE["mrna_library"])
+    """mRNA 库备注与删除。超级管理员不算。"""
+    return can_manage(context, "mrna_library")
 
 
 def require_order_manager(context: UserContext) -> None:

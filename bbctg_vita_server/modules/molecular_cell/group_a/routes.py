@@ -8,17 +8,17 @@ from db.session import get_db
 from integrations.drm_service import encrypted_download
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import UserContext, get_user_context, require
+from modules.auth.permissions import UserContext, get_user_context, require, require_holder
 from modules.molecular_cell.group_a import service
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import can_manage, require_module_manage, touches_manage
 from modules.molecular_cell.order_list_headers import ColumnValuesRequest
+from modules.molecular_cell.permissions import TOTAL_ADMIN_PERMISSION
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.group_a"
 EDIT_PERMISSION = "molecular.group_a.edit"
-HANDOFF_PERMISSION = "molecular.group_a.handoff"
 PLACE_PERMISSION = "molecular.group_a.place_from_synthesis"
 MANAGE_PERMISSION = "molecular.group_a.manage"
 _MANAGE_KEYS = ("mark_started", "mark_finished")
@@ -86,7 +86,7 @@ def _touches_group_a_dates(db: Session, payload: dict) -> bool:
 
 
 @router.post("/save", dependencies=[
-    require(PAGE_PERMISSION, MANAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("保存A组抗体改造", "group_a"),
+    require(PAGE_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("保存A组抗体改造", "group_a"),
 ])
 def save_order(
     data: SaveRequest,
@@ -113,7 +113,7 @@ def save_order(
 
 
 @router.post("/batch_save", dependencies=[
-    require(PAGE_PERMISSION, MANAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量保存A组抗体改造", "group_a"),
+    require(PAGE_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量保存A组抗体改造", "group_a"),
 ])
 def batch_save_orders(
     data: BatchSaveRequest,
@@ -154,7 +154,7 @@ def handoff_synthesis(
     return success(service.handoff_from_synthesis(db, data.synthesis_id, created_by=actor_name(current_user)))
 
 
-@router.post("/conclude", dependencies=[require(HANDOFF_PERMISSION, MANAGE_PERMISSION, audit="A组直接结题")])
+@router.post("/conclude", dependencies=[require_holder(MANAGE_PERMISSION, audit="A组直接结题")])
 def conclude_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
@@ -166,7 +166,7 @@ def conclude_order(
     return success(result)
 
 
-@router.post("/delete", dependencies=[require(HANDOFF_PERMISSION, MANAGE_PERMISSION, audit="删除A组抗体改造")])
+@router.post("/delete", dependencies=[require_holder(MANAGE_PERMISSION, audit="删除A组抗体改造")])
 def delete_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
@@ -178,7 +178,7 @@ def delete_order(
     return success(result)
 
 
-@router.post("/handoff_transfection", dependencies=[require(HANDOFF_PERMISSION, MANAGE_PERMISSION, audit="A组交到质粒转染")])
+@router.post("/handoff_transfection", dependencies=[require_holder(MANAGE_PERMISSION, audit="A组交到质粒转染")])
 def handoff_transfection(
     data: OrderIdRequest,
     db: Session = Depends(get_db),

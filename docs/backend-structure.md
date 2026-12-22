@@ -158,6 +158,8 @@ repository/
 
 `POST /api/discovery/affinity-detection/receive` 接收一条订单及可选附件。只要网络可达即可提交，不校验登录、令牌或来源 IP。只接受 `multipart/form-data`：`data` 为一个 UTF-8 JSON 文本字段，`files` 为可重复的二进制文件字段。不要把 `data` 当成文件上传。
 
+`data` 最多传一次。兼容未选文件时客户端提交的空 `files` 行（无文件名且无内容），不计入保存的附件数。仅有空行不能创建订单。`files` 中若传入文件路径等文本、缺少文件名的非空内容或有文件名的空文件，整单拒绝，不静默丢弃附件。
+
 外部下单的 20 个业务字段均选填，包含靶点名称、创建人和订单附件。仅传附件时可省略 `data`，无附件时省略 `files`。`data={}` 也会创建订单。缺少 `target_name`、`created_by` 时保留空字符串；缺少 `ordered_at` 时取接收时间。其余文本、数字、布尔字段约束见 `/openapi.json` 中该接口的 `data.contentSchema`。不接受排班、结果、记录 ID 或版本。外部订单附件只收压缩包、Excel、Word、PDF，最多 20 个，单文件不超过 `min(UPLOAD_MAX_MB, 50)` MiB。页面手工新增规则不变。
 
 订单和附件元数据分别写入 `discovery_affinity_detection`、`discovery_affinity_file`，原件保存在 `repository/uploads/affinity-detection/`。任一附件失败整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。每次成功都新增，不按项目编号去重；超时先在亲和力检测页面核对，不能盲目重发。

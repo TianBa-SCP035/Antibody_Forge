@@ -146,13 +146,26 @@ async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise HTTPException(status_code=415, detail="请使用 multipart/form-data 提交订单")
     try:
-        async with request.form(max_files=service.MAX_FILES, max_fields=1) as form:
+        # 没选文件的 files 行可能没有 filename，解析器会把它计为文本字段。
+        async with request.form(max_files=service.MAX_FILES, max_fields=1 + service.MAX_FILES) as form:
+            if set(form) - {"data", "files"}:
+                raise ValueError("表单只允许 data 和 files，请将订单字段放入 data 的 JSON 中")
             data = form.get("data", "{}")
-            files = form.getlist("files")
-            if not form or set(form) - {"data", "files"} or len(form.getlist("data")) > 1 or not isinstance(data, str):
-                raise ValueError("请提交 data 文本或 files 附件，data 最多传一次")
-            if any(isinstance(file, str) for file in files):
-                raise ValueError("files 必须是文件")
+            if len(form.getlist("data")) > 1 or not isinstance(data, str):
+                raise ValueError("data 必须是 JSON 文本，且最多传一次")
+            files = []
+            for part in form.getlist("files"):
+                if isinstance(part, str):
+                    if not part:
+                        continue
+                    raise ValueError("files 未收到带文件名的附件，请将类型设为 File 并重新选择本地文件")
+                if not part.filename:
+                    if part.size == 0:
+                        continue
+                    raise ValueError("files 附件缺少文件名，请重新选择本地文件")
+                files.append(part)
+            if "data" not in form and not files:
+                raise ValueError("请提交 data 文本或选择有效的 files 附件")
             try:
                 order = ReceiveRequest.model_validate_json(data)
             except ValidationError as exc:
@@ -164,7 +177,15 @@ async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict
                 order.created_by or "", external_order=True,
             )
     except StarletteHTTPException as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc.detail)) from exc
+        detail = str(exc.detail)
+        if exc.status_code == 400:
+            if detail.startswith("Too many fields"):
+                detail = "表单文本项过多，请只保留一项 data 并移除多余的空附件行"
+            elif detail.startswith("Too many files"):
+                detail = f"订单附件最多 {service.MAX_FILES} 个"
+            elif detail.startswith("Part exceeded maximum size"):
+                detail = "表单文本过大，请检查 data 长度，并确认 files 以 File 类型上传且包含文件名"
+        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
     return success({
         "id": item["id"], "experiment_project_code": item["experiment_project_code"],
         "attachment_count": len(item["order_attachments"]),

@@ -137,6 +137,50 @@ class AffinityTests(DbTestCase):
         file = self.db.query(DiscoveryAffinityFile).one()
         self.assertEqual((file.detection_id, file.original_name), (result["id"], "仅附件.pdf"))
 
+    def test_receive_ignores_unselected_files_and_keeps_rar(self):
+        res = self.receive({"experiment_project_code": "E03"}, [(None, b""), ("测试.rar", b"rar"), (None, b"")])
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["data"]["attachment_count"], 1)
+        file = self.db.query(DiscoveryAffinityFile).one()
+        self.assertEqual(file.original_name, "测试.rar")
+        self.assertEqual((self.root / "uploads/affinity-detection" / file.storage_path).read_bytes(), b"rar")
+
+        res = self.receive({}, [(None, b"")])
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["data"]["attachment_count"], 0)
+
+    def test_receive_empty_filename_only_skips_empty_content(self):
+        for content, expected in [(b"", 200), (b"rar", 422)]:
+            with self.subTest(content=content):
+                body = (
+                    b'--order\r\nContent-Disposition: form-data; name="data"\r\n\r\n{}\r\n'
+                    b'--order\r\nContent-Disposition: form-data; name="files"; filename=""\r\n'
+                    b'Content-Type: application/octet-stream\r\n\r\n' + content + b"\r\n--order--\r\n"
+                )
+                res = self.client.post(BASE + "/receive", content=body, headers={
+                    "Content-Type": "multipart/form-data; boundary=order",
+                })
+                self.assertEqual(res.status_code, expected, res.text)
+        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 1)
+        self.assertEqual(self.db.query(DiscoveryAffinityFile).count(), 0)
+
+    def test_receive_rejects_text_instead_of_file_and_invalid_form_fields(self):
+        res = self.receive({}, [("保留.pdf", b"pdf"), (None, "测试.rar")])
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("File", res.json()["message"])
+        self.assertEqual(self.client.post(BASE + "/receive", files={"files": (None, b"")}).status_code, 422)
+        self.assertEqual(self.receive({}, data=(None, "{}")).status_code, 422)
+        self.assertEqual(self.receive({}, other=(None, "")).status_code, 422)
+        res = self.receive({}, [(None, b"")] * (service.MAX_FILES + 1))
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("表单文本项过多", res.json()["message"])
+        res = self.receive({}, [(None, b"x" * (1024 * 1024 + 1))])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("文件名", res.json()["message"])
+        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
+        self.assertEqual(self.db.query(DiscoveryAffinityFile).count(), 0)
+        self.assertFalse(any(p.is_file() for p in self.root.rglob("*")))
+
     def test_receive_rejects_invalid_orders_and_rolls_back_attachments(self):
         values = {"target_name": "示例", "created_by": "上游"}
         for invalid in (

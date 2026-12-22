@@ -39,7 +39,6 @@ Windows： 无需路径约定，固定环境为 local。
 | `ENABLE_SCHEDULER` | 是否强制开定时任务；prod 环境即使为 false 也会开 |
 | `LABILLION_CALLBACK_TOKEN` / `LABILLION_CALLBACK_IPS` | 镁伽回调校验（可选）。令牌放请求头 `X-Callback-Token`（不收 URL 参数，免得进访问日志），IP 英文逗号分隔；留空不校验，两项都配则都要满足 |
 | `ORDER_SYNC_TOKEN` / `ORDER_SYNC_IPS` / `ORDER_SYNC_MAX_MB` | 工单数据回传 `POST /api/order-experiment/sync` 的同类校验与 JSON 文件上限（默认 20MB） |
-| `AFFINITY_RECEIVE_IPS` | 亲和力检测外部下单 `POST /api/discovery/affinity-detection/receive` 仅使用 IP 白名单，无需令牌。填写调用方实际出口 IPv4 或 IPv6，多个用英文逗号分隔，如 `192.0.2.10,192.0.2.11`（示例地址）。不支持网段或通配符；留空或任一地址非法返回 503，来源不匹配返回 403。改完重启后端。网关请求体上限需覆盖整单附件和表单开销。 |
 | `FCS_SMB_HOST` / `FCS_SMB_PORT` / `FCS_SMB_SHARE` / `FCS_SMB_USER` / `FCS_SMB_PASSWORD` | 镁伽流式结果共享（SMB，只读下载回传引用的可视化图和热图，单文件上限同 `UPLOAD_MAX_MB`）；`HOST` 留空则不下载，回传核对照常、效价导入记「下载失败」。依赖 `smbprotocol`（已在 `requirements.txt`） |
 | `SUPERNATANT_RECEIVE_TOKEN` / `SUPERNATANT_RECEIVE_IPS` | 上清板布局接收 `POST /api/protein-supernatant/receive` 的同类校验；对接合成公司后应配置令牌 |
 | `SUPERNATANT_QUERY_URLS` | 合成公司上清板布局查询地址，`合成公司=地址`，英文分号分隔（如 `擎科=http://…/query-protein-clear-plate-layout-push`）；留空则不补查 |
@@ -220,7 +219,8 @@ sudo apt install -y libreoffice
 
 - `config/prod/vita_server.env`：`DATABASE_URL`、`SECRET_KEY`（≥32 位随机串）已填；`DEBUG` 未开；`CORS_ORIGINS` 只含实际前端地址或留空。启动日志若提示配置问题，按提示补齐后再启动。
 - 调度：只在一个后端进程开（prod 默认开，test/local 默认关）。
-- 外部接口：镁伽回调、工单数据回传按需配置令牌或 IP 白名单。亲和力接单必须配置调用方出口 IP，不要填接收服务器或反向代理地址。经 Nginx 转发时，仅允许 Uvicorn 信任实际代理的地址，不要设置 `FORWARDED_ALLOW_IPS=*`。确认代理传递真实来源，并分别从白名单内外验证。共享出口的机器无法仅凭 IP 区分，生产环境应使用受控的专用出口和 HTTPS。
+- 外部接口：镁伽回调、工单数据回传按需配置令牌或 IP 白名单。经 Nginx 转发时，仅允许 Uvicorn 信任实际代理的地址，不要设置 `FORWARDED_ALLOW_IPS=*`。
+- 亲和力检测 `POST /api/discovery/affinity-detection/receive` 无需配置令牌或来源 IP。所有能访问该地址的客户端都能写入订单和上传附件。上线前确认网络暴露范围，建议仅在受控网络内提供服务，并设置网关限流、请求体上限和磁盘用量告警。
 - 首页天气由后端出站访问 `api.open-meteo.com`、`air-quality-api.open-meteo.com`，备用 `weather-api.site`；都不通时首页显示「天气不可用」，不影响其他功能。
 - 索引命名：普通索引 `idx_<表>_<列>`，唯一键 `uk_<表>_<列>`。已有表改索引要手写 `ALTER`（`create_all` 不会给已存在的表加索引），只是改名用 `RENAME INDEX`，不要 `DROP` 后重建。
 - 上传：Nginx `client_max_body_size` 不小于 `UPLOAD_MAX_MB`。文库批量上传一次请求后端最多收 500MB、990 个文件，样例 Nginx 与线上均配 500m；调小会让大批次被 Nginx 拒掉（413）。Nginx 按整个请求体计算，含 multipart 分隔和表单头，文件合计贴近 500MB 时也可能先被拒。

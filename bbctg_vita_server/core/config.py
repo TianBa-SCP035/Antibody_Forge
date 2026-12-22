@@ -76,8 +76,6 @@ class Settings(BaseSettings):
     order_sync_token: str = ""
     order_sync_ips: str = ""
     order_sync_max_mb: int = 20
-    # 亲和力检测外部下单仅校验来源 IP，白名单为空时不接收。
-    affinity_receive_ips: str = ""
     fcs_smb_host: str = ""
     fcs_smb_port: int = 445
     fcs_smb_share: str = ""

@@ -43,10 +43,6 @@ class AffinityTests(DbTestCase):
         app.dependency_overrides[get_user_context] = lambda: self.user
         self.client = TestClient(app, client=("192.0.2.10", 50000))
         self.addCleanup(self.client.close)
-        self.external = SimpleNamespace(affinity_receive_ips="192.0.2.1, 192.0.2.10")
-        caller = patch("modules.auth.external.get_settings", return_value=self.external)
-        caller.start()
-        self.addCleanup(caller.stop)
 
     def create(self, files=None, **values):
         return self.client.post(BASE + "/create", data={
@@ -64,24 +60,26 @@ class AffinityTests(DbTestCase):
             files=[("data", (None, json.dumps(values, ensure_ascii=False))), *[("files", f) for f in files], *extra.items()],
         )
 
-    def test_receive_requires_valid_ip_allowlist(self):
-        url = BASE + "/receive"
-        for ips in ("", " ,  , ", "*", "192.0.2.0/24", "192.0.2.10,invalid"):
-            with self.subTest(ips=ips):
-                self.external.affinity_receive_ips = ips
-                self.assertEqual(self.receive({}).status_code, 503)
-        self.external.affinity_receive_ips = "192.0.2.1"
-        self.assertEqual(self.receive({}).status_code, 403)
-        headers = {"X-Forwarded-For": "192.0.2.1", "X-Real-IP": "192.0.2.1", "X-Callback-Token": "unused"}
-        self.assertEqual(self.client.post(url, headers=headers).status_code, 403)
+    def test_public_receive_still_validates_requests_and_keeps_page_routes_private(self):
+        self.client.app.dependency_overrides.pop(get_user_context)
+        self.assertEqual(self.client.post(BASE + "/receive", json={}).status_code, 415)
+        self.assertEqual(self.receive({"sample_count": -1}).status_code, 422)
+        self.assertEqual(self.receive({}, [("invalid.exe", b"test")]).status_code, 422)
         self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
+        for path in ("/list", "/create", "/schedule", "/results"):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.post(BASE + path, json={}).status_code, 401)
+        self.assertEqual(self.client.get(BASE + "/files/1").status_code, 401)
 
-    def test_receive_allowlist_supports_ipv6(self):
-        self.external.affinity_receive_ips = "2001:db8::1"
-        client = TestClient(self.client.app, client=("2001:db8:0:0:0:0:0:1", 50000))
-        self.addCleanup(client.close)
-        res = client.post(BASE + "/receive", files={"data": (None, "{}")})
-        self.assertEqual(res.status_code, 200, res.text)
+    def test_public_receive_accepts_unregistered_sources_without_credentials(self):
+        self.client.app.dependency_overrides.pop(get_user_context)
+        for ip in ("198.51.100.20", "2001:db8::1"):
+            with self.subTest(ip=ip):
+                client = TestClient(self.client.app, client=(ip, 50000))
+                self.addCleanup(client.close)
+                res = client.post(BASE + "/receive", files={"data": (None, "{}")})
+                self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 2)
 
     @mock_download_drm
     def test_receive_stores_all_fields_and_files_without_page_login(self):

@@ -101,6 +101,9 @@ const permissionCatalogModuleFilter = ref<string | string[]>('');
 const permissionCatalogOpen = ref<string[]>([]);
 const bundlePermissionKeyword = ref('');
 const bundlePermissionOpen = ref<string[]>([]);
+const bundleViewFilter = ref<'all' | 'selected'>('all');
+const roleBundleKeyword = ref('');
+const roleBundleViewFilter = ref<'all' | 'selected'>('all');
 const overridePermissionKeyword = ref('');
 const overrideViewFilter = ref<'all' | 'effective' | 'overridden'>('all');
 const overridePermissionOpen = ref<string[]>([]);
@@ -506,9 +509,14 @@ const permissionModuleGroups = computed(() => {
   return groupPermissionsByModule(filterPermissions(filteredByModule, permissionCatalogKeyword.value));
 });
 
-const bundlePermissionGroups = computed(() =>
-  groupPermissionsByModule(filterPermissions(permissionsForTable.value, bundlePermissionKeyword.value)),
-);
+const bundlePermissionGroups = computed(() => {
+  const selectedSet = new Set(bundleForm.permission_codes || []);
+  const source =
+    bundleViewFilter.value === 'selected'
+      ? permissionsForTable.value.filter((item) => selectedSet.has(item.code))
+      : permissionsForTable.value;
+  return groupPermissionsByModule(filterPermissions(source, bundlePermissionKeyword.value));
+});
 
 const groupedPermissionBundles = computed(() => {
   const groups = new Map<string, SystemPermissionBundle[]>();
@@ -527,6 +535,30 @@ const groupedPermissionBundles = computed(() => {
     name: getPermissionModuleName(code),
     items: groups.get(code) || [],
   }));
+});
+
+const filteredGroupedPermissionBundles = computed(() => {
+  const selectedSet = new Set(roleForm.bundle_codes || []);
+  const keyword = roleBundleKeyword.value.trim().toLowerCase();
+  return groupedPermissionBundles.value
+    .map((group) => {
+      const items = group.items.filter((bundle) => {
+        if (roleBundleViewFilter.value === 'selected' && !selectedSet.has(bundle.code)) {
+          return false;
+        }
+        if (!keyword) return true;
+        return [bundle.name, bundle.code, bundle.description, group.name]
+          .filter(Boolean)
+          .some((field) => String(field).toLowerCase().includes(keyword));
+      });
+      return {
+        ...group,
+        items,
+        selectedCount: group.items.filter((bundle) => selectedSet.has(bundle.code)).length,
+        totalCount: group.items.length,
+      };
+    })
+    .filter((group) => group.items.length > 0);
 });
 
 const existingOverrideReasonMap = computed(() => {
@@ -863,6 +895,7 @@ function resetRoleForm(role?: SystemRole) {
 function openBundleDialog(bundle?: SystemPermissionBundle) {
   resetBundleForm(bundle);
   bundlePermissionKeyword.value = '';
+  bundleViewFilter.value = 'all';
   const selected = new Set(bundleForm.permission_codes);
   const opened = groupPermissionsByModule(permissionsForTable.value)
     .filter(
@@ -878,6 +911,12 @@ function openBundleDialog(bundle?: SystemPermissionBundle) {
 watch(bundlePermissionKeyword, (value) => {
   if (!value.trim()) return;
   bundlePermissionOpen.value = bundlePermissionGroups.value.map((group) => group.code);
+});
+
+watch(bundleViewFilter, (mode) => {
+  if (mode === 'selected') {
+    bundlePermissionOpen.value = bundlePermissionGroups.value.map((group) => group.code);
+  }
 });
 
 watch(permissionCatalogKeyword, (value) => {
@@ -1439,6 +1478,8 @@ async function saveUserOverrides() {
 
 function openRoleDialog(role?: SystemRole) {
   resetRoleForm(role);
+  roleBundleKeyword.value = '';
+  roleBundleViewFilter.value = 'all';
   roleDialogVisible.value = true;
 }
 
@@ -2540,9 +2581,9 @@ onMounted(loadData);
       </template>
     </el-dialog>
 
-    <el-dialog v-model="roleDialogVisible" title="角色权限" width="920px">
-      <el-form :model="roleForm" label-width="100px">
-        <div class="dialog-section">
+    <el-dialog v-model="roleDialogVisible" align-center title="角色权限" width="920px">
+      <el-form :model="roleForm" label-width="82px">
+        <div class="dialog-section dialog-section--compact">
           <div class="dialog-section-title">角色信息</div>
           <el-row :gutter="12">
             <el-col :span="9">
@@ -2571,48 +2612,73 @@ onMounted(loadData);
           </el-row>
         </div>
 
-        <div class="dialog-section">
-          <div class="dialog-section-title">权限包</div>
-          <el-form-item label="权限包">
-            <div class="bundle-list">
-              <el-empty v-if="!groupedPermissionBundles.length" description="暂无权限包" />
-              <div
-                v-for="group in groupedPermissionBundles"
-                v-else
-                :key="group.name"
-                class="bundle-group"
-              >
-                <div class="bundle-group-title">{{ group.name }}</div>
-                <el-checkbox-group v-model="roleForm.bundle_codes">
-                  <el-checkbox
-                    v-for="bundle in group.items"
-                    :key="bundle.code"
-                    :label="bundle.code"
-                    class="bundle-card"
-                  >
-                    <div class="bundle-card-main">
-                      <strong>{{ bundle.name }}</strong>
-                      <p>{{ bundle.description }}</p>
-                      <span>{{ bundle.permission_codes.length }} 个底层权限点</span>
-                    </div>
-                  </el-checkbox>
-                </el-checkbox-group>
-              </div>
-              <div class="bundle-actions">
-                <el-button link type="danger" @click="resetRolePermissions">
-                  清空已选权限包
-                </el-button>
-              </div>
+        <div class="dialog-section dialog-section--list">
+          <div class="section-header-bar">
+            <div class="section-header-meta">
+              <span class="dialog-section-title dialog-section-title--inline">关联权限包</span>
+              <el-tag effect="plain" size="small" type="primary">
+                已选 {{ (roleForm.bundle_codes || []).length }} 个包
+              </el-tag>
+              <el-tag effect="plain" size="small" type="success">
+                生效 {{ getEffectiveRolePermissionCodes(roleForm).length }} 项权限
+              </el-tag>
             </div>
-          </el-form-item>
+            <el-button
+              v-if="roleForm.bundle_codes?.length"
+              link
+              type="danger"
+              @click="resetRolePermissions"
+            >
+              清空已选
+            </el-button>
+          </div>
 
-          <el-form-item label="最终权限">
-            <div class="permission-preview">
-              当前角色保存后将获得
-              <strong>{{ getEffectiveRolePermissionCodes(roleForm).length }}</strong>
-              个权限点。
+          <div class="permission-toolbar">
+            <el-input
+              v-model="roleBundleKeyword"
+              clearable
+              placeholder="搜索权限包名称、编码或职责说明"
+            />
+            <el-radio-group v-model="roleBundleViewFilter">
+              <el-radio-button value="all">全部</el-radio-button>
+              <el-radio-button value="selected">
+                已选 ({{ (roleForm.bundle_codes || []).length }})
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+
+          <div class="role-bundle-scroll">
+            <el-empty v-if="!filteredGroupedPermissionBundles.length" description="没有匹配的权限包" />
+            <div
+              v-for="group in filteredGroupedPermissionBundles"
+              v-else
+              :key="group.code"
+              class="bundle-group"
+            >
+              <div class="bundle-group-header">
+                <span class="bundle-group-title">{{ group.name }}</span>
+                <span class="permission-module-count">
+                  已选 {{ group.selectedCount }}/{{ group.totalCount }}
+                </span>
+              </div>
+              <el-checkbox-group v-model="roleForm.bundle_codes" class="bundle-card-grid">
+                <el-checkbox
+                  v-for="bundle in group.items"
+                  :key="bundle.code"
+                  :label="bundle.code"
+                  class="bundle-card"
+                >
+                  <div class="bundle-card-main">
+                    <div class="bundle-card-head">
+                      <strong>{{ bundle.name }}</strong>
+                      <span class="bundle-card-count">{{ bundle.permission_codes.length }} 项</span>
+                    </div>
+                    <p>{{ bundle.description || '—' }}</p>
+                  </div>
+                </el-checkbox>
+              </el-checkbox-group>
             </div>
-          </el-form-item>
+          </div>
         </div>
       </el-form>
       <template #footer>
@@ -2620,6 +2686,7 @@ onMounted(loadData);
           <el-button v-if="roleForm.id" :loading="saving" type="danger" @click="deleteRole">
             删除角色
           </el-button>
+          <span v-else />
           <el-space>
             <el-button @click="roleDialogVisible = false">取消</el-button>
             <el-button :loading="saving" type="primary" @click="saveRole">
@@ -2630,9 +2697,9 @@ onMounted(loadData);
       </template>
     </el-dialog>
 
-    <el-dialog v-model="bundleDialogVisible" title="权限包" width="980px">
-      <el-form :model="bundleForm" label-width="110px">
-        <div class="dialog-section">
+    <el-dialog v-model="bundleDialogVisible" align-center title="权限包" width="960px">
+      <el-form :model="bundleForm" label-width="92px">
+        <div class="dialog-section dialog-section--compact">
           <div class="dialog-section-title">权限包信息</div>
           <el-row :gutter="12">
             <el-col :span="12">
@@ -2673,36 +2740,49 @@ onMounted(loadData);
           </el-row>
         </div>
 
-        <div class="dialog-section">
-          <div class="dialog-section-title">包含权限点</div>
-          <el-form-item label="权限点">
-            <div class="permission-groups">
-              <div class="permission-toolbar">
-                <el-input
-                  v-model="bundlePermissionKeyword"
-                  clearable
-                  placeholder="搜索权限名称、页面或权限码"
-                />
-                <el-space>
-                  <span class="hint-text">已选 {{ bundleForm.permission_codes.length }} 项</span>
-                  <el-button
-                    v-if="bundlePermissionGroups.length"
-                    link
-                    type="primary"
-                    @click="bundlePermissionOpen = nextCollapseKeys(bundlePermissionOpen, bundlePermissionGroups)"
-                  >
-                    {{ bundlePermissionOpen.length >= bundlePermissionGroups.length ? '全部收起' : '全部展开' }}
-                  </el-button>
-                  <el-button
-                    v-if="bundleForm.permission_codes.length"
-                    link
-                    type="danger"
-                    @click="bundleForm.permission_codes = []"
-                  >
-                    清空已选
-                  </el-button>
-                </el-space>
-              </div>
+        <div class="dialog-section dialog-section--list">
+          <div class="section-header-bar">
+            <div class="section-header-meta">
+              <span class="dialog-section-title dialog-section-title--inline">包含权限点</span>
+              <el-tag effect="plain" size="small" type="primary">
+                已选 {{ bundleForm.permission_codes.length }} 项
+              </el-tag>
+            </div>
+            <el-space :size="12">
+              <el-button
+                v-if="bundlePermissionGroups.length"
+                link
+                type="primary"
+                @click="bundlePermissionOpen = nextCollapseKeys(bundlePermissionOpen, bundlePermissionGroups)"
+              >
+                {{ bundlePermissionOpen.length >= bundlePermissionGroups.length ? '全部收起' : '全部展开' }}
+              </el-button>
+              <el-button
+                v-if="bundleForm.permission_codes.length"
+                link
+                type="danger"
+                @click="bundleForm.permission_codes = []"
+              >
+                清空已选
+              </el-button>
+            </el-space>
+          </div>
+
+          <div class="permission-groups">
+            <div class="permission-toolbar">
+              <el-input
+                v-model="bundlePermissionKeyword"
+                clearable
+                placeholder="搜索权限名称、页面或权限码"
+              />
+              <el-radio-group v-model="bundleViewFilter">
+                <el-radio-button value="all">全部</el-radio-button>
+                <el-radio-button value="selected">
+                  已选 ({{ bundleForm.permission_codes.length }})
+                </el-radio-button>
+              </el-radio-group>
+            </div>
+            <div class="bundle-permission-scroll">
               <el-empty v-if="!bundlePermissionGroups.length" description="没有匹配的权限点" />
               <el-collapse v-else v-model="bundlePermissionOpen" class="permission-collapse">
                 <el-collapse-item
@@ -2774,7 +2854,7 @@ onMounted(loadData);
                 </el-collapse-item>
               </el-collapse>
             </div>
-          </el-form-item>
+          </div>
         </div>
       </el-form>
       <template #footer>
@@ -2782,6 +2862,7 @@ onMounted(loadData);
           <el-button v-if="bundleForm.id" :loading="saving" type="danger" @click="deleteBundle">
             删除权限包
           </el-button>
+          <span v-else />
           <el-space>
             <el-button @click="bundleDialogVisible = false">取消</el-button>
             <el-button :loading="saving" type="primary" @click="saveBundle">
@@ -2794,6 +2875,7 @@ onMounted(loadData);
 
     <el-dialog
       v-model="overrideDialogVisible"
+      align-center
       :title="`个人权限特批 - ${selectedOverrideUser?.display_name || selectedOverrideUser?.username || ''}`"
       width="1020px"
     >
@@ -2817,7 +2899,7 @@ onMounted(loadData);
           </el-button>
         </el-space>
       </div>
-      <el-form label-width="80px">
+      <el-form class="override-reason-form" label-width="76px">
         <el-form-item label="特批说明">
           <el-input
             v-model="overrideForm.reason"
@@ -2837,7 +2919,7 @@ onMounted(loadData);
             clearable
             placeholder="搜索权限名称、页面或权限码"
           />
-          <el-radio-group v-model="overrideViewFilter" size="small">
+          <el-radio-group v-model="overrideViewFilter">
             <el-radio-button value="all">全部</el-radio-button>
             <el-radio-button value="overridden">
               已特批 ({{ overrideForm.allow_codes.length + overrideForm.deny_codes.length }})
@@ -2855,8 +2937,9 @@ onMounted(loadData);
             {{ overridePermissionOpen.length >= overridePermissionGroups.length ? '全部收起' : '全部展开' }}
           </el-button>
         </div>
-        <el-empty v-if="!overridePermissionGroups.length" description="没有匹配的权限点" />
-        <el-collapse v-else v-model="overridePermissionOpen" class="permission-collapse">
+        <div class="override-permission-scroll">
+          <el-empty v-if="!overridePermissionGroups.length" description="没有匹配的权限点" />
+          <el-collapse v-else v-model="overridePermissionOpen" class="permission-collapse">
           <el-collapse-item
             v-for="group in overridePermissionGroups"
             :key="group.code"
@@ -2931,6 +3014,7 @@ onMounted(loadData);
             </div>
           </el-collapse-item>
         </el-collapse>
+        </div>
       </div>
       <template #footer>
         <el-button @click="overrideDialogVisible = false">取消</el-button>
@@ -3054,10 +3138,38 @@ onMounted(loadData);
   border-radius: var(--list-mid-radius);
 }
 
+.dialog-section--compact :deep(.el-form-item) {
+  margin-bottom: 12px;
+}
+
+.dialog-section--list {
+  padding: 12px 14px;
+  margin-bottom: 0;
+}
+
 .dialog-section-title {
   margin-bottom: 12px;
   color: #334155;
   font-weight: 700;
+}
+
+.dialog-section-title--inline {
+  margin-bottom: 0;
+}
+
+.section-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.section-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .inline-actions {
@@ -3127,67 +3239,117 @@ onMounted(loadData);
   font-size: 13px;
 }
 
-.bundle-list {
-  width: 100%;
+.role-bundle-scroll {
+  height: 390px;
+  max-height: 48vh;
+  padding-right: 4px;
+  overflow-y: auto;
 }
 
 .bundle-group {
-  padding: 12px;
-  margin-bottom: 12px;
-  background: var(--el-fill-color-extra-light);
-  border: 1px solid var(--el-border-color-extra-light);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: var(--list-mid-radius);
+}
+
+.bundle-group:last-child {
+  margin-bottom: 0;
+}
+
+.bundle-group-header {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
 }
 
 .bundle-group-title {
-  margin-bottom: 10px;
+  margin-bottom: 0;
   color: #334155;
+  font-size: 13.5px;
   font-weight: 700;
 }
 
+.bundle-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
 .bundle-card {
-  width: calc(50% - 8px);
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
   height: auto;
-  padding: 10px 12px;
-  margin: 0 8px 10px 0;
-  vertical-align: top;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-light);
+  padding: 9px 12px;
+  margin: 0;
+  white-space: normal;
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: var(--list-mid-radius);
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.bundle-card:hover {
+  border-color: var(--el-color-primary-light-5);
+}
+
+.bundle-card.is-checked {
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-5);
+}
+
+.bundle-card :deep(.el-checkbox__input) {
+  margin-top: 3px;
 }
 
 .bundle-card :deep(.el-checkbox__label) {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 8px;
   white-space: normal;
+}
+
+.bundle-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bundle-card-head strong {
+  color: var(--el-text-color-primary);
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+.bundle-card-count {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  background: var(--el-color-primary-light-9);
+  border-radius: 999px;
+}
+
+.bundle-card.is-checked .bundle-card-count {
+  background: var(--el-bg-color);
 }
 
 .bundle-card-main p {
   margin: 4px 0 0;
   color: #64748b;
-  font-size: 13px;
-}
-
-.bundle-card-main span {
-  display: inline-block;
-  margin-top: 6px;
-  color: #2563eb;
-  font-size: 12px;
-}
-
-.bundle-actions {
-  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 
 .permission-hint {
   margin-bottom: 10px;
-}
-
-.permission-preview {
-  padding: 10px 12px;
-  color: #475569;
-  background: var(--el-fill-color-extra-light);
-  border: 1px dashed #cbd5e1;
-  border-radius: var(--list-mid-radius);
 }
 
 .permission-table-group {
@@ -3198,38 +3360,55 @@ onMounted(loadData);
   border-radius: var(--list-mid-radius);
 }
 
+.permission-table-group:last-child {
+  margin-bottom: 0;
+}
+
 .permission-table-title {
   margin-bottom: 10px;
   color: #334155;
   font-weight: 700;
 }
 
+.override-reason-form :deep(.el-form-item) {
+  margin-bottom: 10px;
+}
+
 .override-permission-groups {
   display: flex;
   flex-direction: column;
-  max-height: 520px;
 }
 
-.override-permission-groups .permission-collapse,
-.permission-groups .permission-collapse {
-  min-height: 0;
-  padding-right: 6px;
-  overflow: auto;
+.override-permission-scroll {
+  height: 410px;
+  max-height: 50vh;
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
+.bundle-permission-scroll {
+  height: 370px;
+  max-height: 45vh;
+  padding-right: 4px;
+  overflow-y: auto;
 }
 
 .permission-groups {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-height: 460px;
 }
 
 .permission-group {
-  padding: 12px;
-  margin-bottom: 12px;
-  background: var(--el-fill-color-extra-light);
-  border: 1px solid var(--el-border-color-extra-light);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: var(--list-mid-radius);
+}
+
+.permission-group:last-child {
+  margin-bottom: 0;
 }
 
 .permission-group-header {
@@ -3253,7 +3432,19 @@ onMounted(loadData);
 }
 
 .permission-toolbar > .el-input {
-  flex: 1 1 auto;
+  flex: 1 1 240px;
+  width: auto;
+  min-width: 180px;
+}
+
+.permission-toolbar > :not(.el-input) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.permission-toolbar :deep(.el-radio-group) {
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 .permission-inline-tag {
@@ -3323,13 +3514,19 @@ onMounted(loadData);
 }
 
 .permission-collapse {
+  background: transparent;
   border-top: none;
   border-bottom: none;
 }
 
 .permission-collapse :deep(.el-collapse-item__header),
 .permission-collapse :deep(.el-collapse-item__wrap) {
-  border-bottom-color: var(--el-border-color-extra-light);
+  background: transparent;
+  border-bottom-color: var(--el-border-color-lighter);
+}
+
+.permission-collapse :deep(.el-collapse-item__content) {
+  padding-bottom: 10px;
 }
 
 .permission-collapse :deep(.el-collapse-item__header) {
@@ -3351,8 +3548,8 @@ onMounted(loadData);
 
 .permission-check-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 14px;
 }
 
 .permission-group :deep(.el-checkbox) {
@@ -3360,7 +3557,7 @@ onMounted(loadData);
   height: auto;
   margin-right: 0;
   white-space: normal;
-  align-items: flex-start;
+  align-items: center;
 }
 
 .permission-group :deep(.el-checkbox__label) {
@@ -3409,12 +3606,7 @@ html.dark .danger-line strong {
   color: var(--el-color-danger);
 }
 
-html.dark .bundle-card-main span {
+html.dark .bundle-card-count {
   color: var(--el-color-primary);
-}
-
-html.dark .permission-preview {
-  color: var(--el-text-color-regular);
-  border-color: var(--el-border-color);
 }
 </style>

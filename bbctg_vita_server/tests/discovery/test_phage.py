@@ -314,7 +314,8 @@ class PhageTests(DbTestCase):
         ]
         self.db.add_all(orders)
         self.db.commit()
-        submit = lambda order: self.client.post(LIBRARY_HANDOFF, json={"id": order.id})
+        def submit(order):
+            return self.client.post(LIBRARY_HANDOFF, json={"id": order.id})
         self.assertEqual(submit(orders[0]).status_code, 403)
         self.permissions.append("molecular.library.manage_type.phage_display")
         for order in orders:

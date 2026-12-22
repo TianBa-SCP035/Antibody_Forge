@@ -37,6 +37,7 @@ from modules.molecular_cell.library_orders.result_upload import (
     assembled_primer,
     library_code_stem,
     library_codes_in_name,
+    parse_chain,
 )
 from modules.molecular_cell.module_manage import library_manage_scope
 from modules.molecular_cell.permissions import (
@@ -3995,6 +3996,75 @@ class LibraryOrderTests(DbTestCase):
         bare = service.save(self.db, {"build_type": service.BUILD_POOLED_BCR, "library_code": "CE9001"})
         with self.assertRaisesRegex(ValueError, "还没有库位置"):
             ngs_service.handoff_from_library(self.db, bare["id"])
+
+    def test_d_library_code_is_recognized_like_c_codes(self):
+        self.assertEqual(library_codes_in_name("D111.png"), ["D111"])
+        self.assertEqual(library_code_stem("D111.png"), "D111")
+        self.assertEqual(library_codes_in_name("HD111.png"), ["D111"])
+        self.assertEqual(library_code_stem("HD111.png"), "D111")
+        self.assertEqual(parse_chain("HD111.png"), "H")
+        self.assertEqual(library_codes_in_name("KD111.seq"), ["D111"])
+        self.assertEqual(library_code_stem("KD111.seq"), "D111")
+        self.assertEqual(parse_chain("KD111.seq"), "K")
+        self.assertEqual(library_code_stem("LD111-1_M13F.seq"), "D111")
+        self.assertEqual(parse_chain("LD111-1_M13F.seq"), "L")
+        self.assertEqual(library_codes_in_name("CD111.png"), [])
+        self.assertEqual(library_code_stem("CD111.png"), "")
+        self.assertEqual(library_codes_in_name("C223.png"), ["C223"])
+        self.assertEqual(library_codes_in_name("HC223-1_M13F.seq"), ["C223"])
+        self.assertEqual(library_code_stem("HC223-1_M13F.seq"), "C223")
+        self.assertEqual(parse_chain("HC223-1_M13F.seq"), "H")
+        for filename in ("S111.png", "HS111.png"):
+            self.assertEqual(library_codes_in_name(filename), ["S111"], filename)
+            self.assertEqual(library_code_stem(filename), "S111", filename)
+        self.assertEqual(library_codes_in_name("LS111.png"), [])
+
+        with self.assertRaisesRegex(ValueError, "S 加数字"):
+            service.save(self.db, {
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "library_code": "D111",
+            })
+        pooled = service.save(self.db, {
+            "build_type": service.BUILD_POOLED_BCR,
+            "library_code": "d111",
+            "target_name": "PD1",
+        })
+        self.assertEqual(pooled["library_code"], "D111")
+        phage = service.save(self.db, {
+            "build_type": service.BUILD_PHAGE_DISPLAY,
+            "library_code": "S111",
+        })
+        self.assertEqual(phage["library_code"], "S111")
+        c_order = service.save(self.db, {
+            "build_type": service.BUILD_POOLED_BCR,
+            "library_code": "C223",
+        })
+        self.assertEqual(c_order["library_code"], "C223")
+
+        preview = service.preflight_upload(self.db, [
+            "D111.png",
+            "HD111.png",
+            "KD111.seq",
+            "LD111-1_M13F.seq",
+            "CD111.png",
+            "HC223.png",
+            "HS111.png",
+            "LS111.png",
+        ])
+        loose = next(item for item in preview["summary"] if item["kind"] == "loose")
+        self.assertEqual(loose["matched_codes"], ["C223", "D111", "S111"])
+        self.assertTrue(any("CD111" in issue["reason"] or "没有建库编号" in issue["reason"] for issue in loose["issues"]))
+        self.assertTrue(any("LS111" in issue["reason"] or "没有建库编号" in issue["reason"] for issue in loose["issues"]))
+
+        info = service.upload_library_info(self.db, [{
+            "row": 1,
+            "target_name": "PD1",
+            "library_code": "D111",
+            "rna_location": "RNA-D111",
+        }])
+        self.assertEqual(info["updated"], 1)
+        self.assertEqual(self.db.get(MolecularLibraryOrder, pooled["id"]).rna_location, "RNA-D111")
+        self.assertEqual(self.db.get(MolecularLibraryOrder, pooled["id"]).library_code, "D111")
 
     def test_closed_library_types_stay_with_four_people(self):
         plate = service.save(self.db, {"build_type": service.BUILD_PLATE, "library_code": "PLATE1"})

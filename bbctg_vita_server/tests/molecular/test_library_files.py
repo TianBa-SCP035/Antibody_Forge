@@ -1748,4 +1748,36 @@ class LibraryFileTests(DbTestCase):
         unmarked = self._upload("C223-1_M13F.seq", _read("AAAA"), order["id"])
         self.assertIsNone(unmarked["sequence_status"])
 
+    def test_d_library_code_routes_gel_and_sequence_uploads(self):
+        order = service.save(
+            self.db,
+            {"build_type": service.BUILD_POOLED_BCR, "library_code": "D111"},
+        )
+        for name, content in (
+            ("D111.png", b"gel-d111"),
+            ("HD111.png", b"gel-hd111"),
+            ("KD111.seq", b"seq-kd111"),
+            ("LD111-1_M13F.seq", b"seq-ld111"),
+        ):
+            batched = service.upload_batch(
+                self.db,
+                [UploadFile(filename=name, file=io.BytesIO(content))],
+                [name],
+                "tester",
+            )
+            self.assertEqual(batched["items"][0]["order_id"], order["id"], name)
+        names = {
+            item["original_name"]
+            for item in service.list_files(self.db, order["id"])["items"]
+        }
+        self.assertEqual(names, {"D111.png", "HD111.png", "KD111.seq", "LD111-1_M13F.seq"})
+        skipped = service.upload_batch(
+            self.db,
+            [UploadFile(filename="CD111.png", file=io.BytesIO(b"gel-cd111"))],
+            ["CD111.png"],
+            "tester",
+        )
+        self.assertEqual(skipped["items"], [])
+        self.assertEqual(len(service.list_files(self.db, order["id"])["items"]), 4)
+
 

@@ -153,3 +153,11 @@ repository/
   uploads/titer_files/         # 效价附件
   cache/ logs/ tmp/            # DRM 缓存、日志、临时文件（含方案 PDF 转换）
 ```
+
+## 亲和力检测外部下单
+
+`POST /api/discovery/affinity-detection/receive` 接收一条订单及可选附件。请求头 `X-Callback-Token` 使用独立的 `AFFINITY_RECEIVE_TOKEN`，未配置则关闭接口；`AFFINITY_RECEIVE_IPS` 可另设来源白名单。只接受 `multipart/form-data`：`data` 为一个 UTF-8 JSON 文本字段，`files` 为可重复的二进制文件字段。不要把 `data` 当成文件上传。
+
+外部下单的 20 个业务字段均选填，包含靶点名称、创建人和订单附件。仅传附件时可省略 `data`，无附件时省略 `files`。`data={}` 也会创建订单。缺少 `target_name`、`created_by` 时保留空字符串；缺少 `ordered_at` 时取接收时间。其余文本、数字、布尔字段约束见 `/openapi.json` 中该接口的 `data.contentSchema`。不接受排班、结果、记录 ID 或版本。外部订单附件只收压缩包、Excel、Word、PDF，最多 20 个，单文件不超过 `min(UPLOAD_MAX_MB, 50)` MiB。页面手工新增规则不变。
+
+订单和附件元数据分别写入 `discovery_affinity_detection`、`discovery_affinity_file`，原件保存在 `repository/uploads/affinity-detection/`。任一附件失败整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。每次成功都新增，不按项目编号去重；超时先在亲和力检测页面核对，不能盲目重发。

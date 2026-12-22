@@ -1,17 +1,24 @@
+from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, NaiveDatetime, PositiveInt, ValidationError, field_validator
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core.response import success
 from db.session import get_db
 from integrations.drm_service import encrypted_download
+from modules.auth.external import CALLBACK_TOKEN_HEADER, require_affinity_caller
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.discovery.affinity_detection import service
+from modules.system.audit_context import AuditAction
+from modules.system.audit_routes import audit
 
 router = APIRouter(dependencies=[require("discovery.page.affinity_detection")])
+receive_router = APIRouter(dependencies=[Depends(require_affinity_caller)])
 
 
 class ListRequest(BaseModel):
@@ -61,6 +68,29 @@ class CreateRequest(BaseModel):
     experiment_description: str | None = Field(None, max_length=10000)
 
 
+class ReceiveRequest(CreateRequest):
+    model_config = ConfigDict(strict=True)
+    target_name: str | None = Field(None, max_length=255)
+    created_by: str | None = Field(None, max_length=128)
+
+    @field_validator("is_customer_project", "sample_count", mode="before")
+    @classmethod
+    def _empty_to_none(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("ordered_at", mode="before")
+    @classmethod
+    def _parse_ordered_at(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        if not value.strip():
+            return None
+        try:
+            return datetime.strptime(value.strip().replace("T", " "), "%Y-%m-%d %H:%M:%S")
+        except ValueError as exc:
+            raise ValueError("下单时间格式应为 YYYY-MM-DD HH:mm:ss") from exc
+
+
 class ScheduleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     id: PositiveInt
@@ -94,6 +124,53 @@ def create_order(
     except ValidationError as exc:
         raise ValueError("请填写靶点名称，并检查订单字段的格式和长度") from exc
     return success(service.create_order(db, order.model_dump(), files or [], user.display_name or user.username))
+
+
+@receive_router.post(
+    "/receive",
+    summary="外部系统新增亲和力检测订单",
+    dependencies=[audit(AuditAction("discovery.affinity_detection.receive", "接收亲和力检测订单", "create", "affinity_detection"))],
+    openapi_extra={
+        "parameters": [{"in": "header", "name": CALLBACK_TOKEN_HEADER, "required": True, "schema": {"type": "string"}}],
+        "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+            "type": "object", "minProperties": 1, "additionalProperties": False, "properties": {
+                "data": {"type": "string", "contentMediaType": "application/json",
+                         "contentSchema": ReceiveRequest.model_json_schema(), "description": "订单 JSON 字符串，各字段均可省略"},
+                "files": {"type": "array", "description": "订单附件", "maxItems": service.MAX_FILES,
+                          "items": {"type": "string", "format": "binary"}},
+            },
+        }}}},
+    },
+)
+async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict:
+    """20 个业务字段均选填。仅传附件时可省略 data，多个附件重复传 files。每次成功均新增一条。"""
+    # 鉴权通过后才解析附件；限定字段名和个数，避免调用方传错名称却静默丢失附件。
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
+        raise HTTPException(status_code=415, detail="请使用 multipart/form-data 提交订单")
+    try:
+        async with request.form(max_files=service.MAX_FILES, max_fields=1) as form:
+            data = form.get("data", "{}")
+            files = form.getlist("files")
+            if not form or set(form) - {"data", "files"} or len(form.getlist("data")) > 1 or not isinstance(data, str):
+                raise ValueError("请提交 data 文本或 files 附件，data 最多传一次")
+            if any(isinstance(file, str) for file in files):
+                raise ValueError("files 必须是文件")
+            try:
+                order = ReceiveRequest.model_validate_json(data)
+            except ValidationError as exc:
+                error = exc.errors(include_input=False)[0]
+                field = ".".join(map(str, error["loc"])) or "data"
+                raise ValueError(f"{field}: {error['msg']}") from exc
+            item = await run_in_threadpool(
+                service.create_order, db, order.model_dump(exclude={"created_by"}), files,
+                order.created_by or "", external_order=True,
+            )
+    except StarletteHTTPException as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc.detail)) from exc
+    return success({
+        "id": item["id"], "experiment_project_code": item["experiment_project_code"],
+        "attachment_count": len(item["order_attachments"]),
+    })
 
 
 @router.post("/schedule", dependencies=[require("discovery.affinity_detection.schedule", audit="保存亲和力检测排班")])

@@ -39,6 +39,7 @@ Windows： 无需路径约定，固定环境为 local。
 | `ENABLE_SCHEDULER` | 是否强制开定时任务；prod 环境即使为 false 也会开 |
 | `LABILLION_CALLBACK_TOKEN` / `LABILLION_CALLBACK_IPS` | 镁伽回调校验（可选）。令牌放请求头 `X-Callback-Token`（不收 URL 参数，免得进访问日志），IP 英文逗号分隔；留空不校验，两项都配则都要满足 |
 | `ORDER_SYNC_TOKEN` / `ORDER_SYNC_IPS` / `ORDER_SYNC_MAX_MB` | 工单数据回传 `POST /api/order-experiment/sync` 的同类校验与 JSON 文件上限（默认 20MB） |
+| `AFFINITY_RECEIVE_TOKEN` / `AFFINITY_RECEIVE_IPS` | 亲和力检测外部下单 `POST /api/discovery/affinity-detection/receive`。专用随机令牌必填，留空时接口返回 503；调用方通过 `X-Callback-Token` 传入。可选 IP 白名单用英文逗号分隔，配置后还须匹配来源 IP。使用 HTTPS，变更配置后重启后端。网关请求体上限需覆盖整单附件和表单开销。 |
 | `FCS_SMB_HOST` / `FCS_SMB_PORT` / `FCS_SMB_SHARE` / `FCS_SMB_USER` / `FCS_SMB_PASSWORD` | 镁伽流式结果共享（SMB，只读下载回传引用的可视化图和热图，单文件上限同 `UPLOAD_MAX_MB`）；`HOST` 留空则不下载，回传核对照常、效价导入记「下载失败」。依赖 `smbprotocol`（已在 `requirements.txt`） |
 | `SUPERNATANT_RECEIVE_TOKEN` / `SUPERNATANT_RECEIVE_IPS` | 上清板布局接收 `POST /api/protein-supernatant/receive` 的同类校验；对接合成公司后应配置令牌 |
 | `SUPERNATANT_QUERY_URLS` | 合成公司上清板布局查询地址，`合成公司=地址`，英文分号分隔（如 `擎科=http://…/query-protein-clear-plate-layout-push`）；留空则不补查 |

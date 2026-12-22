@@ -14,11 +14,14 @@ from models.discovery import DiscoveryAffinityDetection as Order, DiscoveryAffin
 from utils.pagination import paginate_select
 from utils.uploads import contained_path, read_limited, upload_filename
 
-EXTENSIONS = {
+DOCUMENT_EXTENSIONS = {
     ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz",
-    ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".avif",
     ".xls", ".xlsx", ".xlsm", ".xlsb", ".doc", ".docx", ".docm",
 }
+EXTENSIONS = DOCUMENT_EXTENSIONS | {
+    ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".avif",
+}
+EXTERNAL_ORDER_EXTENSIONS = DOCUMENT_EXTENSIONS | {".pdf"}
 MAX_FILES = 20
 
 
@@ -118,15 +121,20 @@ def _file_path(relative: str) -> Path:
     return contained_path(Path(get_settings().repository_root) / "uploads" / "affinity-detection", relative)
 
 
-def _commit_files(db: Session, row: Order, kind: str, files: list[UploadFile], actor: str) -> dict:
+def _commit_files(
+    db: Session, row: Order, kind: str, files: list[UploadFile], actor: str, *, external_order: bool = False,
+) -> dict:
     """同一次确认只提交一次，任一文件失败则回滚并清理本次新文件。"""
     written = []
+    extensions = EXTERNAL_ORDER_EXTENSIONS if external_order else EXTENSIONS
     try:
         db.flush()
         for upload in files:
             name = upload_filename(upload.filename)
             suffix = Path(name).suffix.lower()
-            if suffix not in EXTENSIONS or any(ord(char) < 32 for char in name):
+            if suffix not in extensions or any(ord(char) < 32 for char in name):
+                if external_order:
+                    raise ValueError("外部订单附件仅支持压缩包、Excel、Word 和 PDF 文件")
                 raise ValueError("仅支持压缩包、图片、Excel 和 Word 文件")
             content = read_limited(upload, min(get_settings().upload_max_bytes, 50 * 1024 * 1024), label=name)
             if not content:
@@ -152,15 +160,20 @@ def _commit_files(db: Session, row: Order, kind: str, files: list[UploadFile], a
         raise
 
 
-def create_order(db: Session, values: dict, files: list[UploadFile], actor: str) -> dict:
+def create_order(
+    db: Session, values: dict, files: list[UploadFile], actor: str, *, external_order: bool = False,
+) -> dict:
     if len(files) > MAX_FILES:
         raise ValueError("订单附件最多 20 个")
     if values.get("ordered_at") and values["ordered_at"].year < 1000:
         raise ValueError("下单时间不合法")
+    if external_order:
+        # 外部订单允许缺少靶点；沿用现有非空列，不虚构业务名称。
+        values["target_name"] = values.get("target_name") or ""
     values["ordered_at"] = values.get("ordered_at") or datetime.now()
     row = Order(**values, created_by=actor)
     db.add(row)
-    return _commit_files(db, row, "order", files, actor)
+    return _commit_files(db, row, "order", files, actor, external_order=external_order)
 
 
 def save_results(

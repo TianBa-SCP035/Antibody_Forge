@@ -1,4 +1,5 @@
 import json
+import secrets
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +44,10 @@ class AffinityTests(DbTestCase):
         app.dependency_overrides[get_user_context] = lambda: self.user
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
+        self.external = SimpleNamespace(affinity_receive_token=secrets.token_urlsafe(32), affinity_receive_ips="")
+        caller = patch("modules.auth.external.get_settings", return_value=self.external)
+        caller.start()
+        self.addCleanup(caller.stop)
 
     def create(self, files=None, **values):
         return self.client.post(BASE + "/create", data={
@@ -53,6 +58,101 @@ class AffinityTests(DbTestCase):
         return self.client.post(BASE + "/results", data={
             "id": row["id"], "version": row["version"], "remove_ids": list(remove),
         }, files=[("files", f) for f in files])
+
+    def receive(self, values, files=(), **extra):
+        return self.client.post(
+            BASE + "/receive", headers={"X-Callback-Token": self.external.affinity_receive_token},
+            files=[("data", (None, json.dumps(values, ensure_ascii=False))), *[("files", f) for f in files], *extra.items()],
+        )
+
+    def test_receive_requires_dedicated_token_and_allowed_ip(self):
+        url = BASE + "/receive"
+        self.assertEqual(self.client.post(url).status_code, 401)
+        self.assertEqual(self.client.post(url, headers={"X-Callback-Token": "wrong"}).status_code, 401)
+        self.external.affinity_receive_ips = "192.0.2.1"
+        self.assertEqual(self.receive({}).status_code, 403)
+        self.external.affinity_receive_token = ""
+        self.assertEqual(self.client.post(url).status_code, 503)
+        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
+
+    @mock_download_drm
+    def test_receive_stores_all_fields_and_files_without_page_login(self):
+        self.client.app.dependency_overrides.pop(get_user_context)
+        self.external.affinity_receive_ips = "testclient"
+        values = {
+            "target_name": "示例靶点", "project_group_code": "G01", "experiment_project_code": "E01",
+            "notebook_no": "N01", "is_customer_project": False, "created_by": "外部创建人",
+            "experiment_type": "类型一", "experiment_category": "分类一", "sample_count": 0,
+            "project_status": "待开展", "ordered_at": "2026-12-22 12:30:00", "instrument": "设备一",
+            "project_level": "一级", "pm": "项目经理", "group_task_code": "T01",
+            "group_task_name": "任务一", "sd": "负责人", "analysis_requirements": "需求\n第二行",
+            "experiment_description": "外部订单说明",
+        }
+        files = [("材料.zip", b"zip"), ("表.xlsx", b"sheet"), ("文档.docx", b"doc"), ("订单.PDF", b"%PDF-1.7")]
+        res = self.receive(values, files)
+        self.assertEqual(res.status_code, 200, res.text)
+        order_id = res.json()["data"]["id"]
+        self.assertEqual(res.json(), {"code": 0, "data": {
+            "id": order_id, "experiment_project_code": "E01", "attachment_count": 4,
+        }})
+        headers = {"X-Callback-Token": self.external.affinity_receive_token}
+        self.assertEqual(self.client.post(BASE + "/list", headers=headers, json={}).status_code, 401)
+        self.user.permissions = [PAGE]
+        self.client.app.dependency_overrides[get_user_context] = lambda: self.user
+        row = self.client.post(BASE + "/list", json={"created_by": "外部创建人"}).json()["data"]["items"][0]
+        self.assertEqual({key: row[key] for key in values}, values)
+        self.assertEqual(row["id"], order_id)
+        self.assertEqual(row["experiment_result"], [])
+        self.assertEqual([file["name"] for file in row["order_attachments"]], [name for name, _ in files])
+        pdf = row["order_attachments"][-1]
+        self.assertEqual(pdf["uploaded_by"], values["created_by"])
+        self.assertEqual(unpack_download(self.client.get(f"{BASE}/files/{pdf['id']}").content), files[-1][1])
+
+    def test_receive_all_fields_optional_including_files(self):
+        for values in (
+            {}, {"experiment_project_code": "E02"}, {"target_name": None, "created_by": None},
+            {"target_name": " ", "created_by": "", "ordered_at": "", "sample_count": "", "is_customer_project": ""},
+        ):
+            with self.subTest(values=values):
+                response = self.receive(values)
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()["data"]
+                self.assertEqual(result["attachment_count"], 0)
+                row = self.db.get(DiscoveryAffinityDetection, result["id"])
+                self.assertEqual((row.target_name, row.created_by), ("", ""))
+                self.assertEqual(row.experiment_project_code, values.get("experiment_project_code"))
+                self.assertIsNotNone(row.ordered_at)
+
+        response = self.client.post(
+            BASE + "/receive", headers={"X-Callback-Token": self.external.affinity_receive_token},
+            files={"files": ("仅附件.pdf", b"%PDF-1.7")},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()["data"]
+        self.assertEqual(result["attachment_count"], 1)
+        file = self.db.query(DiscoveryAffinityFile).one()
+        self.assertEqual((file.detection_id, file.original_name), (result["id"], "仅附件.pdf"))
+
+    def test_receive_rejects_invalid_orders_and_rolls_back_attachments(self):
+        values = {"target_name": "示例", "created_by": "上游"}
+        for invalid in (
+            {"created_by": "a" * 129}, {"target_name": "a" * 256}, {"sample_count": -1}, {"sample_count": "5"},
+            {"is_customer_project": "false"}, {"ordered_at": "2026-12-22T00:00:00Z"},
+            {"experiment_progress": "已完成"}, {"version": 1}, {"pm": "a" * 129},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.receive(values | invalid).status_code, 422)
+        for file in [("图.png", b"x"), ("空.zip", b""), ("大.doc", b"x" * 17), ("表.xlsx.exe", b"x")]:
+            self.assertEqual(self.receive(values, [("第一份.pdf", b"pdf"), file]).status_code, 422)
+        self.assertEqual(self.receive(values, attachment=("丢失.pdf", b"pdf")).status_code, 422)
+        self.assertEqual(self.receive(values, [("表.xls", b"x")] * 21).status_code, 400)
+        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
+        self.assertEqual(self.db.query(DiscoveryAffinityFile).count(), 0)
+        self.assertFalse(any(p.is_file() for p in self.root.rglob("*")))
+        res = self.receive(values)
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["data"]["attachment_count"], 0)
+        self.assertIsNotNone(self.db.get(DiscoveryAffinityDetection, res.json()["data"]["id"]).ordered_at)
 
     def test_permissions_and_pagination(self):
         self.user.permissions = [CREATE]

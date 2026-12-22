@@ -23,6 +23,32 @@ function api(post) {
   })
 }
 
+test('主表只显示六列，查看权限即可打开当前行的完整详情', () => {
+  const { scriptSetup, template } = component('AffinityDetectionList.vue')
+  const script = scriptSetup.content
+  const { listColumns, detailSections, detailValue, orderFields } = runInNewContext(`
+    ${script.slice(script.indexOf('const columns ='), script.indexOf('function buildQuery'))}
+    ;({ listColumns, detailSections, detailValue, orderFields })`)
+  assert.deepEqual(Array.from(listColumns, column => column.label),
+    ['靶点名称', '项目集编号', '实验项目编号', '创建人', '实验类型', '下单时间'])
+  const table = template.content.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
+  assert.match(table, /v-for="column in listColumns"/)
+  assert.doesNotMatch(table, /v-if="canSchedule \|\| canUpload"|downloadResult/)
+  assert.match(table, /@click\.stop="detailRow = row">详情/)
+  const dialog = template.content.match(/<ElDialog\b[\s\S]*?<\/ElDialog>/)[0]
+  assert.match(dialog, /:model-value="!!detailRow"[\s\S]*section in detailSections[\s\S]*column in section.fields/)
+  assert.match(dialog, /file in detailRow\[column.prop\][\s\S]*downloadResult\(file\)/)
+  assert.match(dialog, /detailValue\(detailRow\[column.prop\]\)/)
+  assert.match(dialog, /@click="detailRow = null">关闭/)
+  const props = detailSections.flatMap(section => section.fields.map(field => field.prop))
+  assert.equal(new Set(props).size, 34)
+  for (const prop of ['order_attachments', 'experiment_result', 'repeat', 'remark', 'estimated_duration', 'updated_at']) {
+    assert.ok(props.includes(prop))
+  }
+  assert.equal(orderFields.length, 18)
+  assert.deepEqual([true, false, 0, null, ''].map(detailValue), ['是', '否', 0, '—', '—'])
+})
+
 test('排班和上传按钮仅出现一次，位于右侧操作列', () => {
   const source = component('AffinityDetectionList.vue').template.content
   const actions = source.match(/<ElTableColumn\s+label="操作"[\s\S]*?<\/ElTableColumn>/)[0]

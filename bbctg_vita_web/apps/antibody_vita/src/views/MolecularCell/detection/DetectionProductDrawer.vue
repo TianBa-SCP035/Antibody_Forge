@@ -1922,16 +1922,17 @@ export default {
       try {
         const XLSX = await import('xlsx')
         const control = this.controlPlate ? this.currentSheet(this.controlPlate) : null
+        const strain = this.row?.mouse_strain
         const book = detectionResultBook({
           plates: plates.map((plate) => ({
             original_name: plate?.original_name,
             matrix: this.currentSheet(plate)?.matrix,
             created_at: this.plateUploadedAt(plate),
             positive_overrides: plate?.positive_overrides,
+            threshold: controlNcThreshold(control?.matrix, plate?.detect_target, strain),
           })),
           plateNos: this.row?.plate_nos,
           controls: this.controls,
-          threshold: controlNcThreshold(control?.matrix),
           target: this.row?.target_name,
         })
         const workbook = XLSX.utils.book_new()
@@ -2179,7 +2180,7 @@ export default {
       if (plate?._facs || plate?._heatmap) return Array.isArray(plate.positive) ? plate.positive : null
       const sheet = this.currentSheet(plate)
       const control = this.controlPlate ? this.currentSheet(this.controlPlate) : null
-      return positiveMask(sheet?.matrix, controlNcThreshold(control?.matrix))
+      return positiveMask(sheet?.matrix, controlNcThreshold(control?.matrix, plate?.detect_target, this.row?.mouse_strain))
     },
     judgedMask(plate) {
       if (!plate) return null

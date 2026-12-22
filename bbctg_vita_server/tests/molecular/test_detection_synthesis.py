@@ -2776,6 +2776,106 @@ class DetectionSynthesisTests(DbTestCase):
                         self.db, plate_id, "elisa", "甲" * 501, uploaded["content_version"],
                     )
 
+    def _species_control_xlsx(self):
+        book = Workbook()
+        sheet = book.active
+        sheet["A6"] = "波长：450 nm"
+        sheet["A10"] = "吸光值"
+        for column in range(1, 13):
+            sheet.cell(10, column + 1, column)
+        sheet["A11"] = "A"
+        sheet.cell(11, 3, 0.05)
+        sheet.cell(11, 4, 0.05)
+        sheet["A13"] = "C"
+        sheet.cell(13, 3, 0.20)
+        sheet.cell(13, 4, 0.20)
+        sheet["A15"] = "E"
+        sheet.cell(15, 3, 0.30)
+        sheet.cell(15, 4, 0.30)
+        sheet["A17"] = "G"
+        sheet.cell(17, 3, 0.40)
+        sheet.cell(17, 4, 0.40)
+        buffer = io.BytesIO()
+        book.save(buffer)
+        return buffer.getvalue()
+
+    def _species_sample_xlsx(self):
+        book = Workbook()
+        sheet = book.active
+        sheet["A2"] = "吸光值"
+        for column in range(1, 13):
+            sheet.cell(2, column + 1, column)
+        sheet["A3"] = "A"
+        sheet.cell(3, 2, 0.15)
+        buffer = io.BytesIO()
+        book.save(buffer)
+        return buffer.getvalue()
+
+    def test_embedded_elisa_picks_nc_wells_by_detect_target(self):
+        matrix = [[None] * 12 for _ in range(8)]
+        matrix[0][1] = 0.05
+        matrix[0][2] = 0.05
+        matrix[2][1] = 0.20
+        matrix[2][2] = 0.20
+        matrix[4][1] = 0.30
+        matrix[4][2] = 0.30
+        matrix[6][1] = 0.40
+        matrix[6][2] = 0.40
+        self.assertAlmostEqual(product._control_nc_threshold(matrix, "HumanNBTR2-his"), 0.10)
+        self.assertAlmostEqual(product._control_nc_threshold(matrix, "CynoNBTR2-his"), 0.40)
+        self.assertAlmostEqual(product._control_nc_threshold(matrix, "mouseNBTR2-his"), 0.60)
+        self.assertAlmostEqual(product._control_nc_threshold(matrix, "DOG-his"), 0.80)
+        self.assertAlmostEqual(product._control_nc_threshold(matrix, "cat-his"), 0.10)
+        self.assertAlmostEqual(product._control_nc_threshold(matrix, "猫-his"), 0.10)
+        self.assertAlmostEqual(product._control_nc_threshold(matrix, ""), 0.10)
+        self.assertAlmostEqual(product._control_nc_threshold(matrix, "CynoNBTR2-his", "RABBIT"), 0.10)
+        matrix[2][2] = None
+        self.assertAlmostEqual(product._control_nc_threshold(matrix, "CynoNBTR2-his"), 0.40)
+        matrix[2][1] = None
+        self.assertIsNone(product._control_nc_threshold(matrix, "CynoNBTR2-his"))
+
+        self._pcr()
+        order = self._one()
+        order.mouse_strain = "Trianni Tac"
+        self.db.commit()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(
+                    self.db, order.id, "NBTR2-H-F-对照板.xlsx", self._species_control_xlsx(), placement="product",
+                )
+                saved = detection.add_archive(
+                    self.db, order.id, "NBTR2-H-1.xlsx", self._species_sample_xlsx(), placement="product",
+                )
+                saved = detection.add_archive(
+                    self.db, order.id, "NBTR2-F-1.xlsx", self._species_sample_xlsx(), placement="product",
+                )
+                human_id = next(item["id"] for item in saved["files"] if item["original_name"] == "NBTR2-H-1.xlsx")
+                cyno_id = next(item["id"] for item in saved["files"] if item["original_name"] == "NBTR2-F-1.xlsx")
+                opened = product.get_product(self.db, order.id)
+                human_saved = product.save_detect_target(
+                    self.db, human_id, "product", "HumanNBTR2-his", opened["content_version"],
+                )
+                cyno_saved = product.save_detect_target(
+                    self.db, cyno_id, "product", "CynoNBTR2-his", human_saved["content_version"],
+                )
+                marked = product.save_well_overrides(
+                    self.db, cyno_id, "product", {"A1": True}, cyno_saved["content_version"],
+                )
+                cyno = next(item for item in marked["elisa_reads"] if item["file_id"] == cyno_id)
+                self.assertEqual(cyno["positive_overrides"], {"A1": True})
+                human_rule = product.save_well_overrides(
+                    self.db, human_id, "product", {"A1": True}, marked["content_version"],
+                )
+                human = next(item for item in human_rule["elisa_reads"] if item["file_id"] == human_id)
+                self.assertIsNone(human["positive_overrides"])
+                order.mouse_strain = "RABBIT"
+                self.db.commit()
+                rabbit = product.save_well_overrides(
+                    self.db, cyno_id, "product", {"A1": True}, human_rule["content_version"],
+                )
+                cyno = next(item for item in rabbit["elisa_reads"] if item["file_id"] == cyno_id)
+                self.assertIsNone(cyno["positive_overrides"])
+
     def _child_count(self, model, order_id):
         return int(self.db.scalar(
             select(func.count()).select_from(model).where(model.order_id == order_id)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, ELISA_CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlMarkStyle, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, facsSpeciesHeaders, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, ELISA_CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlMarkStyle, controlNcRow, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, facsSpeciesHeaders, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
 
 test('FACS 对照板列号上方固定标 NC、ISO、PC1 与 Tag、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, [
@@ -81,12 +81,44 @@ test('结论按同一阈值的阳性孔取最后一行稀释度，等于阈值�
   assert.match(csv, /4,样品,2500/)
 })
 
-test('嵌入板按固定 A2、A3 平均的两倍判阳，ISO 和等于阈值都不算', () => {
+test('嵌入板按检测靶标选对照板 NC 孔，平均的两倍判阳，ISO 和等于阈值都不算', () => {
   const matrix = [[0.05, 0.05, 0.05, 0.1, 0.01, 9, null, 2.5, null, null, null, null]]
   assert.equal(controlNcThreshold(matrix), 0.1)
   assert.equal(controlNcThreshold([[null, '', 0.2, 0.01]]), 0.4)
   assert.equal(controlNcThreshold([[0.01, null, null]]), null)
   assert.equal(controlNcThreshold(null), null)
+  const species = Array.from({ length: 8 }, () => Array(12).fill(null))
+  species[0][1] = 0.05
+  species[0][2] = 0.05
+  species[2][1] = 0.2
+  species[2][2] = 0.2
+  species[4][1] = 0.3
+  species[4][2] = 0.3
+  species[6][1] = 0.4
+  species[6][2] = 0.4
+  species[0][4] = 9
+  species[0][7] = 8
+  assert.equal(controlNcRow('HumanNBTR2-his'), 0)
+  assert.equal(controlNcRow('CynoNBTR2-his'), 2)
+  assert.equal(controlNcRow('mouseNBTR2-his'), 4)
+  assert.equal(controlNcRow('DOG-his'), 6)
+  assert.equal(controlNcRow('catNBTR2-his'), 0)
+  assert.equal(controlNcRow('猫NBTR2-his'), 0)
+  assert.equal(controlNcRow(''), 0)
+  assert.equal(controlNcRow('CynoNBTR2-his', 'RABBIT'), 0)
+  assert.equal(controlNcThreshold(species, 'HumanNBTR2-his'), 0.1)
+  assert.equal(controlNcThreshold(species, 'CynoNBTR2-his'), 0.4)
+  assert.equal(controlNcThreshold(species, 'MouseNBTR2-his'), 0.6)
+  assert.equal(controlNcThreshold(species, 'dogNBTR2-his'), 0.8)
+  assert.equal(controlNcThreshold(species, 'CAT-his'), 0.1)
+  assert.equal(controlNcThreshold(species, '猫-his'), 0.1)
+  assert.equal(controlNcThreshold(species, ''), 0.1)
+  assert.equal(controlNcThreshold(species, 'CynoNBTR2-his', 'RABBIT'), 0.1)
+  assert.equal(controlNcThreshold(species, 'CynoNBTR2-his', 'Trianni Tac'), 0.4)
+  species[2][2] = null
+  assert.equal(controlNcThreshold(species, 'CynoNBTR2-his'), 0.4)
+  species[2][1] = null
+  assert.equal(controlNcThreshold(species, 'CynoNBTR2-his'), null)
   const mask = positiveMask(matrix, controlNcThreshold(matrix))
   assert.equal(mask[0][0], false)
   assert.equal(mask[0][1], false)
@@ -251,6 +283,19 @@ test('导出按板号拼孔号，只写有数的孔，种属列跟当前名称�
 
   const later = Array.from({ length: 8 }, () => Array(12).fill(null))
   later[5][7] = 0.3
+  const splitSample = Array.from({ length: 8 }, () => Array(12).fill(null))
+  splitSample[0][0] = 0.15
+  const split = detectionResultBook({
+    plates: [
+      { original_name: 'NBTR2-H-1.xlsx', matrix: splitSample, created_at: '2026-12-16 09:00:00', threshold: 0.1 },
+      { original_name: 'NBTR2-F-1.xlsx', matrix: splitSample, created_at: '2026-12-16 09:01:00', threshold: 0.4 },
+    ],
+    plateNos: ['NBTR2-H-1', 'NBTR2-F-1'],
+    controls: [{ name: 'Human NBTR2' }, { name: 'cyno NBTR2' }],
+    target: 'NBTR2',
+  })
+  assert.equal(split.sheets[0].rows.find((line) => line[0] === 'NBTR2-H-1A1')[1], '√')
+  assert.equal(split.sheets[1].rows.find((line) => line[0] === 'NBTR2-F-1A1')[1], '×')
   const book = detectionResultBook({
     plates: [
       { original_name: 'IFNA-H-BC-7.xlsx', matrix: later, created_at: '2026-12-16 09:07:34' },

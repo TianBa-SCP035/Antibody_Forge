@@ -1,4 +1,4 @@
-/** 产物 ELISA 热力表：稀释度、孔标记和结论。嵌入板按对照板固定 A2、A3 的平均再乘 2 判。未嵌入的格子仍用服务端按表头 NC 算的掩码，页面不再打开未嵌入抽屉。 */
+/** 产物 ELISA 热力表：稀释度、孔标记和结论。嵌入板按该板检测靶标选对照板两个 NC 孔，平均再乘 2 判。未嵌入的格子仍用服务端按表头 NC 算的掩码，页面不再打开未嵌入抽屉。 */
 
 export const DEFAULT_DILUTIONS = ['100', '500', '2500', '12500', '62500', '312500', '1562500', '']
 
@@ -21,8 +21,20 @@ export const CONTROL_PLATE_MARKS = [
 /** ELISA 嵌入对照板列号上方的固定标记。位置与 FACS 同一套，第 8、9 列只写 PC1，不带 Tag。 */
 export const ELISA_CONTROL_PLATE_MARKS = CONTROL_PLATE_MARKS.map((mark) => ({ text: mark.text, span: mark.span }))
 
-/** 嵌入对照板参与阈值的孔：A2、A3。ISO、PC 不进来。 */
+/** 嵌入对照板参与阈值的列：第 2、3 列。ISO、PC 不进来。 */
 const CONTROL_NC_COLUMNS = [1, 2]
+
+/** 按检测靶标开头选对照板 NC 所在行。RABBIT、空靶标、human、cat、猫都看 A 行。 */
+export function controlNcRow(detectTarget, mouseStrain) {
+  if (String(mouseStrain || '').trim().toUpperCase() === 'RABBIT') return 0
+  const text = String(detectTarget || '').trim()
+  if (!text) return 0
+  const folded = text.toLowerCase()
+  if (folded.startsWith('cyno')) return 2
+  if (folded.startsWith('mouse')) return 4
+  if (folded.startsWith('dog')) return 6
+  return 0
+}
 
 export function displayDilutions(value, fallback = false) {
   const blank = Array(8).fill('')
@@ -87,8 +99,9 @@ function isNumericWell(value) {
   return false
 }
 
-export function controlNcThreshold(matrix) {
-  const row = Array.isArray(matrix?.[0]) ? matrix[0] : null
+export function controlNcThreshold(matrix, detectTarget, mouseStrain) {
+  const rowIndex = controlNcRow(detectTarget, mouseStrain)
+  const row = Array.isArray(matrix?.[rowIndex]) ? matrix[rowIndex] : null
   if (!row) return null
   const values = []
   for (const column of CONTROL_NC_COLUMNS) {
@@ -413,7 +426,7 @@ export function detectionResultBook({ plates, plateNos, controls, threshold, tar
     rows: detectionWellRows(
       item.label,
       item.plate?.matrix,
-      threshold,
+      item.plate && Object.prototype.hasOwnProperty.call(item.plate, 'threshold') ? item.plate.threshold : threshold,
       headers,
       item.plate?.positive_overrides,
       item.plate && Object.prototype.hasOwnProperty.call(item.plate, 'positive') ? item.plate.positive : undefined,

@@ -282,9 +282,31 @@ def _numeric(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _a2_a3_threshold(matrix: Any) -> float | None:
-    """嵌入对照板固定 A2、A3 的平均再乘 2。ISO、PC 不进来。没有数就不判。"""
-    row = matrix[0] if isinstance(matrix, list) and matrix and isinstance(matrix[0], list) else None
+def _control_nc_row(detect_target: Any, mouse_strain: Any) -> int:
+    """按检测靶标开头选对照板 NC 所在行。RABBIT、空靶标、human、cat、猫都看 A 行。"""
+    if str(mouse_strain or "").strip().upper() == "RABBIT":
+        return 0
+    text = str(detect_target or "").strip()
+    if not text:
+        return 0
+    folded = text.lower()
+    if folded.startswith("cyno"):
+        return 2
+    if folded.startswith("mouse"):
+        return 4
+    if folded.startswith("dog"):
+        return 6
+    return 0
+
+
+def _control_nc_threshold(matrix: Any, detect_target: Any = None, mouse_strain: Any = None) -> float | None:
+    """嵌入对照板按检测靶标选两个 NC 孔，平均再乘 2。ISO、PC 不进来。没有数就不判。"""
+    row_index = _control_nc_row(detect_target, mouse_strain)
+    row = (
+        matrix[row_index]
+        if isinstance(matrix, list) and row_index < len(matrix) and isinstance(matrix[row_index], list)
+        else None
+    )
     if row is None:
         return None
     values: list[float] = []
@@ -816,20 +838,21 @@ def facs_download(db: Session, file_id: int) -> tuple[Path, str]:
     return path, record.original_name
 
 
-def _embedded_threshold(db: Session, order) -> float | None:
+def _embedded_threshold(db: Session, order, detect_target: Any = None) -> float | None:
+    strain = getattr(order, "mouse_strain", None)
     for item in _elisa_reads(db, order, lock=True):
         if "对照板" not in str(item.get("original_name") or ""):
             continue
-        return _a2_a3_threshold(_primary_matrix(item.get("absorbance")))
+        return _control_nc_threshold(_primary_matrix(item.get("absorbance")), detect_target, strain)
     for row in _children(db, order.id, _Elisa, lock=True):
         if "对照板" not in (row.original_name or ""):
             continue
-        return _a2_a3_threshold(_primary_matrix(_plate_absorbance(db, row)))
+        return _control_nc_threshold(_primary_matrix(_plate_absorbance(db, row)), detect_target, strain)
     return None
 
 
-def _elisa_rule(db: Session, order, matrix: Any) -> list[list[bool]]:
-    return _rule_mask(matrix, _embedded_threshold(db, order))
+def _elisa_rule(db: Session, order, matrix: Any, detect_target: Any = None) -> list[list[bool]]:
+    return _rule_mask(matrix, _embedded_threshold(db, order, detect_target))
 
 
 def save_well_overrides(
@@ -867,14 +890,14 @@ def save_well_overrides(
             )
         else:
             parsed = parse_elisa_bytes(plain, name) if plain else None
-            rule = _elisa_rule(db, order, _primary_matrix(parsed))
+            rule = _elisa_rule(db, order, _primary_matrix(parsed), record.detect_target)
         record.positive_overrides = _sparse_overrides(wells, rule)
         return _commit_detail(db, order.id)
     if kind == "elisa":
         order = _lock_attachment_order(db, _Elisa, record_id, content_version)
         plate = _load_plate(db, record_id, lock=True)
         plate.positive_overrides = _sparse_overrides(
-            wells, _elisa_rule(db, order, _primary_matrix(_plate_absorbance(db, plate))),
+            wells, _elisa_rule(db, order, _primary_matrix(_plate_absorbance(db, plate)), plate.detect_target),
         )
         return _commit_detail(db, order.id)
     if kind == "facs":

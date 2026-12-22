@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import func, inspect, or_, select, text
+from sqlalchemy import inspect, select, text
 from sqlalchemy.orm import Session
 
 from models.system import SysUser, SysUserPermissionOverride, SysUserRole

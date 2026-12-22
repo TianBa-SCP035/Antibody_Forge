@@ -20,9 +20,8 @@ from modules.molecular_cell.module_manage import (
     touches_manage,
 )
 from modules.molecular_cell.library_orders.service import bound_closed_library
-from modules.molecular_cell.permissions import library_type_scope
-from modules.molecular_cell.transfection import proteins, service
 from modules.molecular_cell.permissions import LIBRARY_MANAGE_TYPE_PERMISSIONS, TOTAL_ADMIN_PERMISSION, library_type_scope
+from modules.molecular_cell.transfection import proteins, service
 from modules.system.audit_routes import audit_quiet
 from utils.excel import xlsx_response
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT

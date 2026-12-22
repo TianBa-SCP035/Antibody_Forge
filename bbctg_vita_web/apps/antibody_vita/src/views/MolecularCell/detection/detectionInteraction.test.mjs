@@ -12,7 +12,7 @@ import workbenchDrawerMixin from '../../../components/workbench/workbenchDrawerM
 import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
 import * as columns from './detectionColumns.js'
 import { groupDetectionFiles, resultExcelFile, sequencingFiles } from './detectionFiles.js'
-import { platePairKey, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellTotal } from './productPlate.js'
+import { controlNcThreshold, platePairKey, positiveMask, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellTotal } from './productPlate.js'
 
 // 运行真实的单格、粘贴和保存队列，只隔离浏览器的快捷键监听和偏好缓存。
 const hooks = registerHooks({
@@ -961,7 +961,7 @@ test('附件无路径的旧记录可独立下载，只有编辑者能写，换�
 })
 
 function productVm(extra = {}) {
-  const page = optionsOf(product, { platePairKey, resolvedMask, summaryRow, summarySheetRows })
+  const page = optionsOf(product, { controlNcThreshold, platePairKey, positiveMask, resolvedMask, summaryRow, summarySheetRows })
   const vm = {
     ...page.data(),
     ...page.methods,
@@ -1058,6 +1058,8 @@ test('嵌入 FACS 板下有结论横表，阳性跟热图掩码和手改走', ()
   assert.doesNotMatch(facsExport, /controlNcThreshold|summarySheetRows|aoa_to_sheet\(facsSummary/)
   const elisaExport = script.split('async exportSummary()')[1].split('async exportFacsSummary')[0]
   assert.match(elisaExport, /controlNcThreshold/)
+  assert.match(elisaExport, /plate\?\.detect_target/)
+  assert.match(elisaExport, /mouse_strain/)
   assert.doesNotMatch(elisaExport, /FACS_POSITIVE_THRESHOLD|positive: heat|facs:\s*true/)
 
   const matrix = Array.from({ length: 8 }, () => Array(12).fill(null))
@@ -1578,6 +1580,37 @@ test('嵌入检测信息去掉副标题，检测靶标跟当前检测板走', as
   readonly.syncAssayView()
   assert.equal(readonly.canFillDetectTarget, false)
   assert.equal(readonly.detectTargetText, 'HER3')
+})
+
+test('嵌入 ELISA 按检测靶标选对照板 NC 孔，Human 和 Cyno 各用自己的阈值', () => {
+  const control = Array.from({ length: 8 }, () => Array(12).fill(null))
+  control[0][1] = 0.05
+  control[0][2] = 0.05
+  control[2][1] = 0.2
+  control[2][2] = 0.2
+  const sample = Array.from({ length: 8 }, () => Array(12).fill(null))
+  sample[0][0] = 0.15
+  const vm = productVm({ row: { id: 55, mouse_strain: 'Trianni Tac', files: [] } })
+  vm.elisaReads = [
+    { file_id: 754, original_name: 'NBTR2-H-F-对照板.xlsx', absorbance: { matrix: control }, detect_target: '' },
+    { file_id: 690, original_name: 'NBTR2-H-1.xlsx', absorbance: { matrix: sample }, detect_target: 'HumanNBTR2-his' },
+    { file_id: 691, original_name: 'NBTR2-F-1.xlsx', absorbance: { matrix: sample }, detect_target: 'CynoNBTR2-his' },
+  ]
+  vm.elisa = []
+  vm.syncAssayView()
+  const human = vm.detectionPlates.find((plate) => plate.original_name === 'NBTR2-H-1.xlsx')
+  const cyno = vm.detectionPlates.find((plate) => plate.original_name === 'NBTR2-F-1.xlsx')
+  assert.equal(vm.judgedMask(human)[0][0], true)
+  assert.equal(vm.judgedMask(cyno)[0][0], false)
+  assert.equal(vm.summaryRows.find((row) => row.file === 'NBTR2-H-1.xlsx').positive, '1')
+  assert.equal(vm.summaryRows.find((row) => row.file === 'NBTR2-F-1.xlsx').positive, '0')
+  vm.row = { id: 59, mouse_strain: 'RABBIT', files: [] }
+  cyno.detect_target = 'CynoNBTR2-his'
+  assert.equal(vm.judgedMask(cyno)[0][0], true)
+  cyno.detect_target = ''
+  vm.row = { id: 59, mouse_strain: 'Trianni Tac', files: [] }
+  assert.equal(vm.judgedMask(cyno)[0][0], true)
+  assert.match(product.script.content, /controlNcThreshold\(control\?\.matrix, plate\?\.detect_target, this\.row\?\.mouse_strain\)/)
 })
 
 test('检测结果excel只在整屏交接时生成，列表两种视图都能下载', () => {

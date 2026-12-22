@@ -1,68 +1,81 @@
 <script setup lang="ts">
-import type { FormInstance, UploadUserFile } from 'element-plus';
-import type { PhageRecord, PhageUploadRules } from '#/api/discoveryPhage';
+import type { FormInstance } from 'element-plus';
+import type { PhageRecord } from '#/api/discoveryPhage';
 
-import { computed, ref } from 'vue';
-import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElOption, ElSelect, ElUpload } from 'element-plus';
+import { ref } from 'vue';
+import { Plus } from '@element-plus/icons-vue';
+import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElRadio, ElRadioGroup } from 'element-plus';
 
-import { createPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
-import { libraryColumns, phageColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices, sourceColumns } from './phageColumns';
+import { createPhageRecord } from '#/api/discoveryPhage';
+import { libraryColumns, phageDraft, sourceColumns } from './phageColumns';
 
-const props = defineProps<{ upload: PhageUploadRules; record?: PhageRecord | null }>();
 const visible = defineModel<boolean>({ required: true });
-const emit = defineEmits<{ created: [record: PhageRecord]; updated: [record: PhageRecord] }>();
-const columns = computed(() => props.record ? phageColumns : sourceColumns);
+const emit = defineEmits<{ created: [records: PhageRecord[]] }>();
 const form = ref<FormInstance>();
 const draft = ref(phageDraft());
-const files = ref<Record<string, UploadUserFile[]>>({});
+const addLibrary = ref(false);
+const libraries = ref<Record<string, string>[]>([]);
 const saving = ref(false);
+let sequence = 0;
+
+function emptyLibrary() {
+  return { key: String(++sequence), library_code: '', effective_library_size: '', library_completed_at: '' };
+}
 
 function openDialog() {
-  draft.value = phageDraft(props.record ?? {});
-  files.value = phageFileDraft(props.record?.files);
+  draft.value = phageDraft();
+  addLibrary.value = false;
+  libraries.value = [emptyLibrary()];
   form.value?.clearValidate();
+}
+
+function setAddLibrary(value: boolean) {
+  addLibrary.value = value;
+  if (value && !libraries.value.length) libraries.value = [emptyLibrary()];
+}
+
+function addLibraryRow() {
+  if (saving.value) return;
+  libraries.value.push(emptyLibrary());
+}
+
+function libraryPayloads() {
+  if (!addLibrary.value) return [{}];
+  const rows = libraries.value
+    .map(row => Object.fromEntries(libraryColumns.map(({ field }) => [field, (row[field] ?? '').trim()])))
+    .filter(row => Object.values(row).some(Boolean));
+  const codes = rows.map(row => row.library_code).filter(Boolean);
+  if (new Set(codes).size !== codes.length) throw new Error('建库编号不能重复');
+  return rows.length ? rows : [{}];
 }
 
 async function submit() {
   if (!form.value || saving.value) return;
   saving.value = true;
+  const saved: PhageRecord[] = [];
   try {
     if (!await form.value.validate().catch(() => false)) return;
-    const data = new FormData();
-    const removed: Record<string, number[]> = {};
-    const payload = props.record
-      ? phagePayload(draft.value)
-      : Object.fromEntries(sourceColumns.map(({ field }) => [field, (draft.value[field] ?? '').trim()]));
-    if (props.record) {
-      for (const { field } of libraryColumns) delete payload[field];
+    const source = Object.fromEntries(sourceColumns.map(({ field }) => [field, (draft.value[field] ?? '').trim()]));
+    let rows: Record<string, string>[];
+    try {
+      rows = libraryPayloads();
+    } catch (error) {
+      ElMessage.warning((error as Error).message);
+      return;
     }
-    data.append('payload', JSON.stringify(payload));
-    if (props.record) {
-      for (const [field, items] of Object.entries(files.value)) {
-        removed[field] = removedFileIndices(props.record.files[field] ?? [], items);
-        for (const { raw, uid } of items) {
-          if (uid !== undefined && uid < 0) continue;
-          if (!raw || !props.upload.extensions[field]?.some(ext => raw.name.toLowerCase().endsWith(ext))) {
-            ElMessage.warning(`附件格式不支持：${raw?.name ?? ''}`);
-            return;
-          }
-          if (!raw.size || raw.size > props.upload.max_bytes) {
-            ElMessage.warning(`附件为空或超出大小限制：${raw.name}`);
-            return;
-          }
-          data.append(field, raw);
-        }
-      }
-      data.append('record_id', String(props.record.id));
-      data.append('revision', props.record.revision);
-      data.append('removed', JSON.stringify(removed));
-      emit('updated', await updatePhageRecord(data));
-    } else {
-      emit('created', await createPhageRecord(data));
+    for (const library of rows) {
+      const data = new FormData();
+      data.append('payload', JSON.stringify({ ...source, ...library }));
+      saved.push(await createPhageRecord(data));
     }
+    emit('created', saved);
     visible.value = false;
   } catch {
-    // 请求拦截器显示错误，保留表单和附件供重试。
+    if (saved.length) {
+      emit('created', saved);
+      ElMessage.warning(`已保存 ${saved.length} 条文库构建数据，其余内容已保留，请核对后重试`);
+    }
+    // 请求拦截器显示错误，保留表单供重试。
   } finally {
     saving.value = false;
   }
@@ -72,8 +85,8 @@ async function submit() {
 <template>
   <ElDialog
     v-model="visible"
-    :title="record ? '编辑噬菌体记录' : '新增噬菌体记录'"
-    :width="record ? 'min(960px, 94vw)' : 'min(560px, 94vw)'"
+    title="新增噬菌体记录"
+    width="min(760px, 94vw)"
     align-center
     destroy-on-close
     :close-on-click-modal="false"
@@ -81,9 +94,6 @@ async function submit() {
     :show-close="!saving"
     @open="openDialog"
   >
-    <p v-if="record" class="create-note">
-      每个质控附件栏最多 {{ upload.max_files }} 个文件，单个文件不超过 {{ upload.max_bytes / 1024 / 1024 }} MB
-    </p>
     <ElForm
       ref="form"
       class="phage-form"
@@ -94,48 +104,21 @@ async function submit() {
       @submit.prevent="submit"
     >
       <ElFormItem
-        v-for="column in columns"
+        v-for="column in sourceColumns"
         :key="column.field"
         :label="column.label"
         :prop="column.field"
-        :rules="column.field === 'project_code' && (!record || record.project_code)
+        :rules="column.field === 'project_code'
           ? [{ required: true, whitespace: true, message: `请填写${column.label}`, trigger: 'blur' }]
           : []"
       >
-        <span v-if="record && libraryColumns.includes(column)">{{ draft[column.field] || '—' }}</span>
-        <ElUpload
-          v-else-if="column.attachment"
-          v-model:file-list="files[column.field]"
-          :accept="upload.extensions[column.field]?.join(',')"
-          :auto-upload="false"
-          :disabled="saving"
-          :limit="upload.max_files"
-          multiple
-          :on-exceed="() => ElMessage.warning(`每列最多上传 ${upload.max_files} 个文件`)"
-        >
-          <ElButton>选择文件</ElButton>
-          <template #tip>
-            <div class="el-upload__tip">{{ column.hint }}</div>
-            <div v-if="record && !record.files[column.field] && record[column.field]" class="el-upload__tip">
-              原有文本：{{ record[column.field] }}。上传文件将替换该文本
-            </div>
-          </template>
-        </ElUpload>
         <ElDatePicker
-          v-else-if="column.date || column.datetime"
+          v-if="column.date"
           v-model="draft[column.field]"
-          :type="column.datetime ? 'datetime' : 'date'"
-          :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
+          type="date"
+          value-format="YYYY-MM-DD"
           :placeholder="`请选择${column.label}`"
         />
-        <ElSelect
-          v-else-if="column.options"
-          v-model="draft[column.field]"
-          :placeholder="`请选择${column.label}`"
-          clearable
-        >
-          <ElOption v-for="option in column.options" :key="option" :label="option" :value="option" />
-        </ElSelect>
         <ElInput
           v-else
           v-model="draft[column.field]"
@@ -144,6 +127,54 @@ async function submit() {
           clearable
         />
       </ElFormItem>
+      <ElFormItem class="library-choice" label="是否添加文库构建数据">
+        <ElRadioGroup :model-value="addLibrary" @update:model-value="setAddLibrary">
+          <ElRadio :value="false">否</ElRadio>
+          <ElRadio :value="true">是</ElRadio>
+        </ElRadioGroup>
+      </ElFormItem>
+      <template v-if="addLibrary">
+        <section v-for="(row, index) in libraries" :key="row.key" class="library-block">
+          <div class="library-heading">
+            <strong>文库构建数据 {{ index + 1 }}</strong>
+            <ElButton
+              v-if="index === libraries.length - 1"
+              type="primary"
+              plain
+              circle
+              size="small"
+              :icon="Plus"
+              :disabled="saving"
+              aria-label="添加文库构建数据"
+              title="添加一条文库构建数据"
+              @click="addLibraryRow"
+            />
+            <ElButton
+              v-if="libraries.length > 1"
+              link
+              type="danger"
+              :disabled="saving"
+              @click="libraries.splice(index, 1)"
+            >移除</ElButton>
+          </div>
+          <ElFormItem v-for="column in libraryColumns" :key="column.field" :label="column.label">
+            <ElDatePicker
+              v-if="column.datetime"
+              v-model="row[column.field]"
+              type="datetime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              :placeholder="`请选择${column.label}`"
+            />
+            <ElInput
+              v-else
+              v-model="row[column.field]"
+              :maxlength="column.maxLength ?? 64"
+              :placeholder="`请输入${column.label}`"
+              clearable
+            />
+          </ElFormItem>
+        </section>
+      </template>
     </ElForm>
     <template #footer>
       <ElButton :disabled="saving" @click="visible = false">取消</ElButton>
@@ -153,19 +184,37 @@ async function submit() {
 </template>
 
 <style scoped>
-.create-note {
-  margin: 0 0 16px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-
 .phage-form {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 0 16px;
   max-height: min(65vh, 640px);
   padding: 0 6px;
   overflow-y: auto;
+}
+
+.library-choice,
+.library-block {
+  grid-column: 1 / -1;
+}
+
+.library-block {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 0 16px;
+  margin-bottom: 8px;
+}
+
+.library-heading {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.library-heading .el-button.is-link {
+  margin-left: auto;
 }
 
 .phage-form :deep(.el-date-editor),

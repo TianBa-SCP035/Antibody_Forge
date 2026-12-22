@@ -42,7 +42,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 免疫LNP下单中转 | `/serum/lnp-handoff` | `/api/serum/lnp-handoff/*` | 免疫方案本周 LNP 给药待确认中转，确认后写入抗原 LNP 下单与每周需求（已确认）；沿用 `serum.page.detail` 与 `menu.serum.list` |
 | 抗体发现 · 发现工作台 | `/discovery/workbench` | `/api/discovery/workbench` | 剖鼠取细胞与筛选安排；工作台 / Excel |
 | 抗体发现 · 发现旧工作台 | `/discovery/legacy-workbench` | `/api/discovery/legacy-workbench` | 千鼠万抗 21–24 年 Beacon 上机表。工作台 / Excel；有编辑权限才能改已有行的格子 |
-| 抗体发现 · 噬菌体 | `/discovery/phage` | `/api/discovery/phage` | 独立表 `discovery_phage`，弹窗新增、列表筛选、三列质控附件上传和下载。点击来源编号或操作栏「详情」可打开同一详情抽屉，来源为空时仍可点「详情」 |
+| 抗体发现 · 噬菌体 | `/discovery/phage` | `/api/discovery/phage` | 独立表 `discovery_phage`，弹窗新增来源六项并可追加多条文库构建数据、列表筛选、编辑按文库回填产生数据和附件。点击来源编号或操作栏「详情」可打开同一详情抽屉，来源为空时仍可点「详情」 |
 | 抗体发现 · NGS测序 | `/discovery/ngs` | `/api/discovery/ngs` | 文库构建之后的测序上机，送合成后进入合成与验证 |
 | 抗体检测 · 合成与验证 | `/discovery/synthesis-progress` | `/api/discovery/synthesis-progress` | 合成订单、到货及流式/亲和力初筛验证跟踪；One 库同步与比对 |
 | 抗体检测 · 分包统计 | `/discovery/package-stats` | `/api/discovery/package-stats` | 按靶点和鼠型查看人、人&猴数据包和在途任务。每天拉取分包计数，每 30 分钟保存 Vita 在途汇总和 ONE 上机任务总数。单行刷新同步更新两类统计，可编辑预期，以及钉在最左边的 PM 反馈（催加急、没有功能抗体需要开免疫、处理人可在格子里下拉）。另有只登记的填写码，只能改这三项反馈。页面不显示、不筛选、也不提交负责人 |

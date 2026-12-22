@@ -55,7 +55,6 @@ export default {
       upload: null,
       loading: false,
       createVisible: false,
-      editingRecord: null,
       editingGroup: null,
       deleting: null,
       handoffRecord: null,
@@ -214,10 +213,6 @@ export default {
       this.closeHeaderMenu();
       const group = this.fullGroup(row);
       if (!group) return;
-      if (!group.source.project_code || (!group.builds.length && group.records.length === 1)) {
-        this.openForm(row);
-        return;
-      }
       this.editingGroup = group;
     },
     applyEdits(records) {
@@ -232,8 +227,7 @@ export default {
       this.getList();
       if (detailKey) this.detailId = this.groups.find(group => group.key === detailKey)?.source.id ?? null;
     },
-    openForm(record = null) {
-      this.editingRecord = record ? this.records.find(item => item.id === record.id) : null;
+    openForm() {
       this.createVisible = true;
     },
     openDisplayHandoff() {
@@ -330,14 +324,8 @@ export default {
       const next = this.rows[this.detailIndex + delta];
       if (next) this.detailId = next.id;
     },
-    updateRecord(record) {
-      const index = this.records.findIndex(item => item.id === record.id);
-      if (index !== -1) this.records[index] = phageRow(record);
-      this.getList();
-      ElMessage.success('已保存');
-    },
-    addRecord(record) {
-      this.records.unshift(phageRow(record));
+    addRecord(records) {
+      this.records.unshift(...records.map(phageRow).reverse());
       this.resetFilters();
     },
     resetFilters() {
@@ -738,12 +726,9 @@ export default {
       @closed="editingGroup = null"
     />
     <PhageCreateDialog
-      v-if="(canCreate || canEdit) && upload"
+      v-if="canCreate"
       v-model="createVisible"
-      :record="editingRecord"
-      :upload="upload"
       @created="addRecord"
-      @updated="updateRecord"
     />
   </div>
 </template>

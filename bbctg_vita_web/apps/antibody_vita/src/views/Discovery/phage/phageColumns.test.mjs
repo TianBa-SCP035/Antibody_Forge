@@ -41,8 +41,8 @@ test('表头只展示列名，文件格式提示保留在上传表单', () => {
   assert.doesNotMatch(header, /column\.hint|ElTooltip|InfoFilled/)
   assert.deepEqual(phageColumns.filter(column => column.hint).map(column => column.field),
     ['detection_qc', 'sequencing_qc', 'ngs_qc'])
-  const dialog = readFileSync(new URL('PhageCreateDialog.vue', import.meta.url), 'utf8')
-  assert.match(dialog, /el-upload__tip">\s*{{ column\.hint }}/)
+  const dialog = readFileSync(new URL('PhageEditDialog.vue', import.meta.url), 'utf8')
+  assert.match(dialog, /el-upload__tip">\{\{ column\.hint \}\}/)
 })
 
 test('详情按基本、小鼠、建库、淘洗分组，补充字段取当前噬菌体记录，不依赖工作台权限', () => {
@@ -154,6 +154,7 @@ test('编辑打开完整来源，追加行只属于所选文库，保存后条�
   const main = readFileSync(new URL('PhageList.vue', import.meta.url), 'utf8')
   assert.match(main, /@click\.stop="editGroup\(row\)"/)
   assert.match(main, /@click="editGroup\(detailRow\)"/)
+  assert.doesNotMatch(main, /openForm\(row\)/)
   const page = phagePage({ phageRow })
   const vm = {
     ...page('methods'), canEdit: true, upload: {}, closeHeaderMenu() {}, buildQuery() { return this.listQuery },
@@ -168,6 +169,14 @@ test('编辑打开完整来源，追加行只属于所选文库，保存后条�
   vm.getList()
   assert.equal(vm.groups[0].builds.length, 1)
   vm.editGroup(vm.rows[0])
+  const single = {
+    ...page('methods'), canEdit: true, upload: {}, createVisible: false, closeHeaderMenu() {}, buildQuery() { return this.listQuery },
+    listQuery: { page: 1, limit: 20 }, records: [{ id: 9, project_code: 'P9', target_name: '乙', files: {} }],
+  }
+  single.getList()
+  single.editGroup(single.rows[0])
+  assert.equal(single.editingGroup.records[0].id, 9)
+  assert.equal(single.createVisible, false)
   vm.listQuery.field_filters = []
   vm.getList()
   vm.detailId = 5
@@ -291,8 +300,8 @@ test('同来源多文库、同文库多条记录在同页，条数弹窗随来�
   assert.equal(group.builds[0].effective_library_size, '新值')
   assert.deepEqual(group.entries.map(item => item.records.map(row => row.id)), [[1, 3], [2]])
   assert.equal(vm.records[2].effective_library_size, '旧值')
-  vm.openForm(group.records[1])
-  assert.equal(vm.editingRecord, vm.records[2])
+  vm.openForm()
+  assert.equal(vm.createVisible, true)
   vm.openGroup(group.key, { key: 'builds' })
   assert.equal(vm.activeGroup[vm.groupDialog.mode.key].length, 2)
   vm.groupDialog = null
@@ -436,9 +445,9 @@ test('首次进入列表和候选均为空，每次新增均为独立的 26 项�
 })
 
 test('项目运行状态使用固定的五个单选项，可回填和清空', () => {
-  const { descriptor } = parse(readFileSync(new URL('PhageCreateDialog.vue', import.meta.url), 'utf8'))
+  const { descriptor } = parse(readFileSync(new URL('PhageEditDialog.vue', import.meta.url), 'utf8'))
   const select = descriptor.template.content.match(/<ElSelect\b[\s\S]*?<\/ElSelect>/)?.[0]
-  assert.match(select, /v-else-if="column\.options"[\s\S]*v-model="draft\[column\.field\]"[\s\S]*clearable/)
+  assert.match(select, /v-else-if="column\.options"[\s\S]*v-model="row\.values\[column\.field\]"[\s\S]*clearable/)
   assert.doesNotMatch(select, /allow-create|multiple/)
   const status = phageColumns.find(column => column.field === 'project_status')
   assert.deepEqual(status.options, ['未开始', '进行中', '项目结题-送测单克隆', '项目结题-送测NGS', '项目结题'])
@@ -780,106 +789,97 @@ test('检测与合成预填当前行，测序文件仅取单克隆测序质控�
   assert.equal(ctx.draft.value.target_name, '')
 })
 
-test('编辑取消后重开恢复原值，保存只更新原记录，新增不带入旧数据', async () => {
-  const original = phageRow({
-    id: 8, revision: 'v1', project_code: 'P1', owner: '甲',
+test('编辑取消后重开恢复原值，保存只更新原记录', async () => {
+  const original = {
+    id: 8, revision: 'v1', project_code: 'P1', library_code: 'L1', owner: '甲',
     files: { detection_qc: ['a.pdf', 'b.pdf'] },
-  })
-  const page = phagePage()('methods')
-  page.records = [original]
-  page.openForm(original)
-  const filename = 'PhageCreateDialog.vue'
-  const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
-  const source = descriptor.template.content
-  assert.deepEqual(compileTemplate({ filename, id: filename, source }).errors, [])
-  assert.match(source, /@click="visible = false">取消/)
-  assert.doesNotMatch(source, /记录展开|另存为新记录|expanding/)
-  const script = descriptor.scriptSetup.content
-  const calls = []
-  const ctx = {
-    props: { record: page.editingRecord }, FormData,
-    form: { value: { validate: async () => true, clearValidate() {} } },
-    draft: {}, files: {}, visible: { value: true }, saving: { value: false },
-    libraryColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices,
-    updatePhageRecord: async data => { calls.push(data); return { id: 8 } },
-    emit: (event, item) => calls.push([event, item.id]),
   }
-  const dialog = runInNewContext(`${stripTypeScriptTypes(script.slice(script.indexOf('function openDialog')))}
-    ;({ openDialog, submit })`, ctx)
-  dialog.openDialog()
-  ctx.draft.value.owner = '取消草稿'
-  ctx.files.value.detection_qc.pop()
-  ctx.visible.value = false
-  assert.equal(calls.length, 0)
-  ctx.visible.value = true
-  dialog.openDialog()
-  assert.equal(ctx.draft.value.owner, '甲')
-  assert.equal(ctx.files.value.detection_qc.length, 2)
-  ctx.draft.value.owner = '乙'
-  ctx.files.value.detection_qc.shift()
-  await Promise.all([dialog.submit(), dialog.submit()])
-  assert.equal(calls.length, 2)
+  const [group] = phageGroups([original])
+  const editor = editDialog(group)
+  assert.equal(editor.sections[0].rows[0].values.owner, '甲')
+  assert.equal(editor.sections[0].rows[0].files.detection_qc.length, 2)
+  editor.sections[0].rows[0].values.owner = '取消草稿'
+  editor.sections[0].rows[0].files.detection_qc.pop()
+  editor.visible.value = false
+  const reopened = editDialog(group)
+  assert.equal(reopened.sections[0].rows[0].values.owner, '甲')
+  assert.equal(reopened.sections[0].rows[0].files.detection_qc.length, 2)
+  const calls = []
+  const saving = editDialog(group, {
+    updatePhageRecord: async data => { calls.push(data); return { ...original, owner: '乙' } },
+    emit() {},
+  })
+  saving.sections[0].rows[0].values.owner = '乙'
+  saving.sections[0].rows[0].files.detection_qc.shift()
+  await Promise.all([saving.submit(), saving.submit()])
+  assert.equal(calls.length, 1)
   assert.equal(calls[0].get('record_id'), '8')
   assert.equal(calls[0].get('revision'), 'v1')
   assert.equal(JSON.parse(calls[0].get('payload')).owner, '乙')
   assert.deepEqual(JSON.parse(calls[0].get('removed')).detection_qc, [0])
-  assert.deepEqual(calls[1], ['updated', 8])
-  assert.equal(ctx.visible.value, false)
+  assert.equal(saving.visible.value, false)
   assert.equal(original.owner, '甲')
   assert.deepEqual(original.files.detection_qc, ['a.pdf', 'b.pdf'])
-  page.openForm()
-  ctx.props.record = page.editingRecord
-  dialog.openDialog()
-  assert.equal(ctx.draft.value.owner, '')
-  assert.equal(ctx.files.value.detection_qc.length, 0)
 })
 
-test('单条编辑也只展示文库构建数据，保存不提交建库字段', async () => {
-  const { descriptor } = parse(readFileSync(new URL('PhageCreateDialog.vue', import.meta.url), 'utf8'))
-  assert.match(descriptor.template.content, /<span v-if="record && libraryColumns.includes\(column\)"/)
-  const script = descriptor.scriptSetup.content
-  let payload
-  const ctx = {
-    props: { record: { id: 1, revision: 'v1', library_code: 'L1', files: {} } }, FormData,
-    form: { value: { validate: async () => true, clearValidate() {} } },
-    draft: {}, files: {}, visible: { value: true }, saving: { value: false },
-    libraryColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices,
-    updatePhageRecord: async data => { payload = JSON.parse(data.get('payload')) }, emit() {},
-  }
-  const dialog = runInNewContext(`${stripTypeScriptTypes(script.slice(script.indexOf('function openDialog')))}
-    ;({ openDialog, submit })`, ctx)
-  dialog.openDialog()
-  ctx.draft.value.phage_code = 'A1'
-  await dialog.submit()
-  assert.equal(payload.phage_code, 'A1')
-  for (const { field } of libraryColumns) assert.equal(field in payload, false)
+test('没有建库数据的单条记录也按新编辑弹窗展示产生数据', () => {
+  const original = { id: 1, revision: 'v1', project_code: 'P1', target_name: '甲', files: {} }
+  const [group] = phageGroups([original])
+  const editor = editDialog(group)
+  assert.equal(group.builds.length, 0)
+  assert.equal(editor.sections.length, 1)
+  assert.equal(editor.sections[0].build, undefined)
+  assert.equal(editor.sections[0].rows[0].record.id, 1)
+  const source = readFileSync(new URL('PhageEditDialog.vue', import.meta.url), 'utf8')
+  assert.match(source, /未关联建库的记录/)
+  assert.doesNotMatch(source, /v-for="column in phageColumns"/)
+  const list = readFileSync(new URL('PhageList.vue', import.meta.url), 'utf8')
+  assert.doesNotMatch(list, /:record="editingRecord"|@updated="updateRecord"/)
 })
 
 test('点击新增只填写主表六项并只提交来源字段', async () => {
   const { descriptor } = parse(readFileSync(new URL('PhageCreateDialog.vue', import.meta.url), 'utf8'))
-  assert.match(descriptor.scriptSetup.content, /const columns = computed\(\(\) => props\.record \? phageColumns : sourceColumns\)/)
-  assert.match(descriptor.template.content, /v-for="column in columns"/)
-  assert.match(descriptor.template.content, /<p v-if="record" class="create-note">/)
-  let payload
+  assert.match(descriptor.template.content, /v-for="column in sourceColumns"/)
+  assert.match(descriptor.template.content, /是否添加文库构建数据/)
+  assert.match(descriptor.template.content, /v-if="addLibrary"[\s\S]*:icon="Plus"[\s\S]*libraryColumns/)
+  assert.doesNotMatch(descriptor.template.content, /record \?|ElUpload|编辑噬菌体记录/)
+  const payloads = []
   const ctx = {
-    props: { record: null }, FormData,
+    FormData, sourceColumns, libraryColumns, phageDraft,
     form: { value: { validate: async () => true, clearValidate() {} } },
-    draft: {}, files: {}, visible: { value: true }, saving: { value: false },
-    sourceColumns, libraryColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices,
-    createPhageRecord: async data => { payload = JSON.parse(data.get('payload')); return { id: 9 } }, emit() {},
+    draft: {}, addLibrary: { value: false }, libraries: { value: [] },
+    visible: { value: true }, saving: { value: false },
+    createPhageRecord: async data => { payloads.push(JSON.parse(data.get('payload'))); return { id: payloads.length } },
+    emit() {}, ElMessage: { warning() {} },
   }
-  const dialog = runInNewContext(`${stripTypeScriptTypes(descriptor.scriptSetup.content.slice(descriptor.scriptSetup.content.indexOf('function openDialog')))}
-    ;({ openDialog, submit })`, ctx)
+  const dialog = runInNewContext(`${stripTypeScriptTypes(descriptor.scriptSetup.content.slice(descriptor.scriptSetup.content.indexOf('let sequence')))}
+    ;({ openDialog, setAddLibrary, addLibraryRow, submit })`, ctx)
   dialog.openDialog()
   Object.assign(ctx.draft.value, {
     project_code: ' P9 ', target_name: 'PD-1', target_type: '膜蛋白',
     pm: '张三', mouse_strain: 'Balb/c', harvest_date: '2026-12-22', owner: '忽略',
   })
   await dialog.submit()
-  assert.deepEqual(payload, {
+  assert.deepEqual(payloads, [{
     project_code: 'P9', target_name: 'PD-1', target_type: '膜蛋白',
     pm: '张三', mouse_strain: 'Balb/c', harvest_date: '2026-12-22',
+  }])
+  dialog.openDialog()
+  Object.assign(ctx.draft.value, { project_code: 'P9', target_name: 'PD-1' })
+  dialog.setAddLibrary(true)
+  dialog.addLibraryRow()
+  Object.assign(ctx.libraries.value[0], {
+    library_code: ' L1 ', effective_library_size: ' 10^8 ', library_completed_at: '2026-12-22 10:00:00',
   })
+  Object.assign(ctx.libraries.value[1], { library_code: 'L2', effective_library_size: '', library_completed_at: '' })
+  payloads.length = 0
+  await dialog.submit()
+  assert.deepEqual(payloads, [
+    { project_code: 'P9', target_name: 'PD-1', target_type: '', pm: '', mouse_strain: '', harvest_date: '',
+      library_code: 'L1', effective_library_size: '10^8', library_completed_at: '2026-12-22 10:00:00' },
+    { project_code: 'P9', target_name: 'PD-1', target_type: '', pm: '', mouse_strain: '', harvest_date: '',
+      library_code: 'L2', effective_library_size: '', library_completed_at: '' },
+  ])
 })
 
 test('编辑独立回填字段和附件，移除同名文件时按原位置提交', () => {

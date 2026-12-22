@@ -1580,6 +1580,69 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertAlmostEqual(detail["elisa"][0]["threshold"], 0.10)
                 self.assertTrue(detail["elisa"][0]["positive"][0][7])
 
+    def test_encrypted_product_tables_reuse_plain_copy_until_file_changes(self):
+        self._pcr()
+        order = self._one()
+        cipher = b"cipher-not-a-workbook"
+        plain = self._nc_control_xlsx()
+        calls = {"n": 0}
+
+        def swap(_db, path, decrypt_user_id=None):
+            calls["n"] += 1
+            Path(path).write_bytes(plain)
+            return True
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(
+                    self.db, order.id, "IFNA-H-对照板.xlsx", cipher, placement="product",
+                )
+                row = self.db.scalar(select(MolecularDetectionFile).where(MolecularDetectionFile.order_id == order.id))
+                stored = product._full_path(row.storage_path)
+                with (
+                    patch.object(product, "_feature_table_ready", return_value=True),
+                    patch.object(product, "decrypt_upload_file_if_available", side_effect=swap),
+                ):
+                    first = product.get_product(self.db, order.id)
+                    self.assertEqual(calls["n"], 1)
+                    second = product.get_product(self.db, order.id)
+                    self.assertEqual(calls["n"], 1)
+                    detection.add_archive(
+                        self.db, order.id, "IFNA-H-BC-6.xlsx", cipher, placement="product",
+                    )
+                    third = product.get_product(self.db, order.id)
+                    self.assertEqual(calls["n"], 2)
+                self.assertEqual(stored.read_bytes(), cipher)
+                self.assertAlmostEqual(first["elisa_reads"][0]["threshold"], 0.10)
+                self.assertEqual(first["elisa_reads"][0]["positive"], second["elisa_reads"][0]["positive"])
+                self.assertEqual(
+                    [item["original_name"] for item in third["elisa_reads"]],
+                    ["IFNA-H-对照板.xlsx", "IFNA-H-BC-6.xlsx"],
+                )
+                self.assertTrue(third["elisa_reads"][0]["positive"][0][7])
+
+    def test_plain_product_xlsx_skips_decrypt(self):
+        self._pcr()
+        order = self._one()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(
+                    self.db, order.id, "IFNA-H-对照板.xlsx", self._nc_control_xlsx(), placement="product",
+                )
+                with (
+                    patch.object(product, "_feature_table_ready", return_value=True),
+                    patch.object(product, "decrypt_upload_file_if_available") as decrypt,
+                ):
+                    detail = product.get_product(self.db, order.id)
+                decrypt.assert_not_called()
+                self.assertAlmostEqual(detail["elisa_reads"][0]["threshold"], 0.10)
+                self.assertTrue(detail["elisa_reads"][0]["positive"][0][7])
+
+    def test_encrypted_csv_is_not_cached_when_decrypt_fails(self):
+        cipher = b"\x00cipher-csv-not-plain"
+        self.assertFalse(product._cacheable_plain(cipher, "吸光度.csv"))
+        self.assertTrue(product._cacheable_plain("孔,1,2\nA,0.1,0.2\n".encode(), "吸光度.csv"))
+
     def test_archive_rejects_too_many_entries_and_symlinks(self):
         self._pcr()
         row = self._one()

@@ -8,7 +8,9 @@ import re
 import secrets
 import shutil
 import tempfile
+from collections import OrderedDict
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from fastapi import UploadFile
@@ -66,6 +68,11 @@ CONTROL_FIELDS = (
 )
 ELISA_SUFFIXES = {".xlsx", ".xls", ".csv"}
 FACS_SUFFIXES = {".xlsx", ".xls", ".csv", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".tif", ".tiff", ".fcs"}
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_PLAIN_CACHE: OrderedDict[tuple[str, int, int], bytes] = OrderedDict()
+_PLAIN_CACHE_LOCK = Lock()
+_PLAIN_CACHE_MAX = 64
+_PLAIN_CACHE_BYTES = 32_000_000
 
 
 def _uploads_root() -> Path:
@@ -162,9 +169,73 @@ def _feature_table_ready(db: Session) -> bool:
         return False
 
 
+def _looks_like_csv_plain(content: bytes) -> bool:
+    if not content or b"\x00" in content[:4096]:
+        return False
+    sample = content[:4096]
+    for encoding in ("utf-8-sig", "gbk"):
+        try:
+            text = sample.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        if "," in text or "\t" in text or "\n" in text:
+            return True
+    return False
+
+
+def _already_plain(content: bytes, filename: str) -> bool:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix == ".xlsx":
+        return content.startswith(b"PK")
+    if suffix == ".xls":
+        return content.startswith(_OLE_MAGIC)
+    if suffix == ".csv":
+        return _looks_like_csv_plain(content)
+    return False
+
+
+def _cacheable_plain(plain: bytes, filename: str) -> bool:
+    return _already_plain(plain, filename)
+
+
+def _plain_cache_key(path: Path) -> tuple[str, int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def _plain_cache_get(key: tuple[str, int, int] | None) -> bytes | None:
+    if key is None:
+        return None
+    with _PLAIN_CACHE_LOCK:
+        value = _PLAIN_CACHE.get(key)
+        if value is not None:
+            _PLAIN_CACHE.move_to_end(key)
+        return value
+
+
+def _plain_cache_put(key: tuple[str, int, int] | None, value: bytes) -> None:
+    if key is None or not value:
+        return
+    with _PLAIN_CACHE_LOCK:
+        _PLAIN_CACHE[key] = value
+        _PLAIN_CACHE.move_to_end(key)
+        while _PLAIN_CACHE and (
+            len(_PLAIN_CACHE) > _PLAIN_CACHE_MAX
+            or sum(len(item) for item in _PLAIN_CACHE.values()) > _PLAIN_CACHE_BYTES
+        ):
+            _PLAIN_CACHE.popitem(last=False)
+
+
 def _plain_copy(db: Session, content: bytes, filename: str) -> bytes:
-    """密文解密到临时副本再解析。原文件不改。"""
-    if not content or not _feature_table_ready(db):
+    """密文解密到临时副本再解析。原文件不改。已经是明文的表不再走 DRM。"""
+    if not content:
+        return content
+    if _already_plain(content, filename):
+        return content
+    if not _feature_table_ready(db):
         return content
     suffix = Path(filename or "").suffix.lower()
     if suffix not in ELISA_SUFFIXES:
@@ -182,14 +253,11 @@ def _plain_copy(db: Session, content: bytes, filename: str) -> bytes:
 
 
 def _parse_stored(db: Session, storage_path: str | None, name: str | None) -> dict[str, Any] | None:
-    if not storage_path:
+    plain = _file_plain(db, storage_path, name)
+    if not plain:
         return None
     try:
-        path = _full_path(storage_path)
-        if not path.is_file() or path.stat().st_size > 8_000_000:
-            return None
-        plain = _plain_copy(db, path.read_bytes(), name or path.name)
-        return parse_elisa_bytes(plain, name or path.name)
+        return parse_elisa_bytes(plain, name or Path(storage_path or "").name)
     except Exception:
         return None
 
@@ -323,12 +391,16 @@ def _facs_parsed(db: Session, row: _Facs) -> dict[str, Any] | None:
     if not row.storage_path:
         return None
     try:
-        path = _full_path(row.storage_path)
-        if not path.is_file() or path.stat().st_size > 8_000_000:
-            return None
         name = row.original_name or ""
-        raw = path.read_bytes()
-        plain = _plain_copy(db, raw, name) if Path(name).suffix.lower() in {".csv", ".xlsx"} else raw
+        if Path(name).suffix.lower() in {".csv", ".xlsx"}:
+            plain = _file_plain(db, row.storage_path, name)
+        else:
+            path = _full_path(row.storage_path)
+            if not path.is_file() or path.stat().st_size > 8_000_000:
+                return None
+            plain = path.read_bytes()
+        if not plain:
+            return None
         return parse_facs_plate(plain, name)
     except Exception:
         return None
@@ -396,7 +468,15 @@ def _file_plain(db: Session, storage_path: str | None, name: str | None) -> byte
         path = _full_path(storage_path)
         if not path.is_file() or path.stat().st_size > 8_000_000:
             return None
-        return _plain_copy(db, path.read_bytes(), name or path.name)
+        filename = name or path.name
+        key = _plain_cache_key(path)
+        cached = _plain_cache_get(key)
+        if cached is not None:
+            return cached
+        plain = _plain_copy(db, path.read_bytes(), filename)
+        if plain and _cacheable_plain(plain, filename):
+            _plain_cache_put(key, plain)
+        return plain
     except Exception:
         return None
 

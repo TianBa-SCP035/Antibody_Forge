@@ -8,6 +8,7 @@ const BASE = '/molecular-cell/detection-synthesis';
 const SAVE_TIMEOUT = 5000;
 const BATCH_SAVE_TIMEOUT = 120_000;
 const UPLOAD_TIMEOUT = 120_000;
+const PRODUCT_TIMEOUT = 120_000;
 
 type PostConfig = Parameters<typeof requestClient.post>[2];
 
@@ -91,19 +92,19 @@ export function detectionFilePreviewUrl(id: number) {
 }
 
 export function fetchDetectionProduct(id: number) {
-  return requestClient.post(`${BASE}/product`, { id }, skipGlobalErrorHandler);
+  return requestClient.post(`${BASE}/product`, { id }, { timeout: PRODUCT_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
 export function saveDetectionProduct(data: Record<string, unknown>) {
-  return requestClient.post(`${BASE}/product/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+  return requestClient.post(`${BASE}/product/save`, data, { timeout: PRODUCT_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
 export function saveDetectionWellOverrides(data: Record<string, unknown>) {
-  return requestClient.post(`${BASE}/product/well-overrides`, data, skipGlobalErrorHandler);
+  return requestClient.post(`${BASE}/product/well-overrides`, data, { timeout: PRODUCT_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
 export function saveDetectionWellTotal(data: Record<string, unknown>) {
-  return requestClient.post(`${BASE}/product/well-total`, data, skipGlobalErrorHandler);
+  return requestClient.post(`${BASE}/product/well-total`, data, { timeout: PRODUCT_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
 export function uploadDetectionElisa(plateId: number, file: File, version?: string) {

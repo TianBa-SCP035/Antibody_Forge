@@ -149,6 +149,21 @@ class UserManagementTests(DbTestCase):
         self.assertEqual(rows["serum.page.titer"], "原特批B")
         self.assertEqual(rows["serum.page.cell"], "新增细胞查询")
 
+    def test_reorder_roles_and_bundles_normalizes_sort_order(self):
+        self.db.add_all(
+            [
+                SysRole(id=11, code="r_a", name="角色A", status="active", sort_order=10),
+                SysRole(id=12, code="r_b", name="角色B", status="active", sort_order=20),
+                SysPermissionBundle(id=21, code="b_a", name="包A", module="serum", status="active", sort_order=10),
+                SysPermissionBundle(id=22, code="b_b", name="包B", module="serum", status="active", sort_order=20),
+            ]
+        )
+        self.db.commit()
+        system_service.reorder_roles(self.db, [12, 11])
+        system_service.reorder_permission_bundles(self.db, [22, 21])
+        self.assertEqual([r["code"] for r in system_service.list_roles(self.db)], ["r_b", "r_a"])
+        self.assertEqual([b["code"] for b in system_service.list_permission_bundles(self.db)], ["b_b", "b_a"])
+
 
 class UserRoleAuditTests(DbTestCase):
     tables = (*USER_TABLES, SysOperationLog, SysOperationLogItem)

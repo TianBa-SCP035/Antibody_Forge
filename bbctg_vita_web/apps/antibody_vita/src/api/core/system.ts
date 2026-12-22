@@ -331,6 +331,10 @@ export function deleteSystemRoleApi(id: number, snapshot: SystemAuditTargetSnaps
   return requestClient.post('/system/roles/delete', { id, ...snapshot });
 }
 
+export function reorderSystemRolesApi(ids: number[], config?: RequestConfig) {
+  return requestClient.post('/system/roles/reorder', { ids }, config);
+}
+
 export function getSystemPermissionsApi(config?: RequestConfig) {
   return requestClient.get<{ items: SystemPermission[] }>('/system/permissions', config);
 }
@@ -351,6 +355,10 @@ export function deleteSystemPermissionBundleApi(
   snapshot: SystemAuditTargetSnapshot = {},
 ) {
   return requestClient.post('/system/permission_bundles/delete', { id, ...snapshot });
+}
+
+export function reorderSystemPermissionBundlesApi(ids: number[], config?: RequestConfig) {
+  return requestClient.post('/system/permission_bundles/reorder', { ids }, config);
 }
 
 export function getSystemOperationLogsByQueryApi(

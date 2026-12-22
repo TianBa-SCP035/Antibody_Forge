@@ -14,6 +14,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 
 import { useAccessStore, useUserStore } from '@vben/stores';
 
+import { ArrowDown, ArrowUp } from '@element-plus/icons-vue';
+
 import {
   ElAlert,
   ElAutocomplete,
@@ -30,7 +32,6 @@ import {
   ElForm,
   ElFormItem,
   ElInput,
-  ElInputNumber,
   ElMessage,
   ElMessageBox,
   ElOption,
@@ -61,6 +62,8 @@ import {
   getSystemUserPermissionOverridesApi,
   getSystemUserSuggestionsApi,
   getSystemUsersApi,
+  reorderSystemPermissionBundlesApi,
+  reorderSystemRolesApi,
   resetSystemUserPasswordApi,
   saveSystemPermissionBundleApi,
   saveSystemRoleApi,
@@ -89,6 +92,7 @@ const userDialogVisible = ref(false);
 const passwordDialogVisible = ref(false);
 const roleDialogVisible = ref(false);
 const bundleDialogVisible = ref(false);
+const reordering = ref(false);
 const roleKeyword = ref('');
 const bundleKeyword = ref('');
 const bundleModuleFilter = ref<string | string[]>('');
@@ -329,15 +333,21 @@ const permissionBundleRefCountMap = computed(() => {
   return map;
 });
 
+const isRoleFiltered = computed(() => Boolean(roleKeyword.value.trim()));
+
 const rolesForTable = computed(() => {
   const keyword = roleKeyword.value.trim().toLowerCase();
   const mapped = roles.value.map((role) => {
-    const bundleNames = formatBundleNames(role.bundle_codes);
+    const bundleList = (role.bundle_codes || []).map(
+      (code) => permissionBundleMap.value.get(code)?.name || code,
+    );
+    const bundleNames = bundleList.length ? bundleList.join('、') : '-';
     const computedPermCount = permissionBundles.value.length
       ? getEffectiveRolePermissionCodes(role).length
       : (role.permission_count ?? 0);
     return {
       ...role,
+      bundle_list: bundleList,
       bundle_names: bundleNames,
       permission_count: computedPermCount,
       user_count: role.user_count ?? 0,
@@ -357,6 +367,13 @@ function normalizeMultiTerms(value: string | string[]) {
     .filter(Boolean);
 }
 
+const isBundleFiltered = computed(() => {
+  return (
+    Boolean(bundleKeyword.value.trim()) ||
+    normalizeMultiTerms(bundleModuleFilter.value).length > 0
+  );
+});
+
 const bundlesForTable = computed(() => {
   const keyword = bundleKeyword.value.trim().toLowerCase();
   const moduleTerms = new Set(normalizeMultiTerms(bundleModuleFilter.value));
@@ -367,6 +384,7 @@ const bundlesForTable = computed(() => {
         ...bundle,
         module_name: getPermissionModuleName(bundle.module),
         permission_count: bundle.permission_codes.length,
+        role_list: roleNames,
         role_names: roleNames.length ? roleNames.join('、') : '-',
         status_text: bundle.status === 'active' ? '启用' : '禁用',
       };
@@ -580,14 +598,6 @@ function userRoleNameHasAdmin(roleIds?: number[]) {
     }
   }
   return false;
-}
-
-function formatBundleNames(bundleCodes?: string[]) {
-  const names = (bundleCodes || []).map((code) => {
-    const bundle = permissionBundleMap.value.get(code);
-    return bundle?.name || code;
-  });
-  return names.length ? names.join('、') : '-';
 }
 
 function getEffectiveRolePermissionCodes(role: SystemRole) {
@@ -933,6 +943,62 @@ function jumpToUsersByRole(roleId?: number) {
   userRoleFilter.value = roleId;
   activeTab.value = 'users';
   handleUserSearch();
+}
+
+async function moveRoleOrder(role: SystemRole, direction: 'down' | 'up') {
+  if (reordering.value || isRoleFiltered.value || !role.id) return;
+  const list = [...roles.value];
+  const index = list.findIndex((item) => item.id === role.id);
+  const targetIndex = direction === 'up' ? index - 1 : index + 1;
+  if (index < 0 || targetIndex < 0 || targetIndex >= list.length) return;
+  const current = list[index];
+  const target = list[targetIndex];
+  if (!current || !target) return;
+  list[index] = target;
+  list[targetIndex] = current;
+  list.forEach((item, idx) => {
+    item.sort_order = (idx + 1) * 10;
+  });
+  roles.value = list;
+  const ids = list.map((item) => item.id).filter((id): id is number => typeof id === 'number');
+  reordering.value = true;
+  try {
+    await reorderSystemRolesApi(ids, skipGlobalErrorHandler);
+    ElMessage.success('角色顺序已保存');
+  } catch (error: unknown) {
+    notifyApiError(error, { messages: { default: '保存角色顺序失败' } });
+    await loadData();
+  } finally {
+    reordering.value = false;
+  }
+}
+
+async function moveBundleOrder(bundle: SystemPermissionBundle, direction: 'down' | 'up') {
+  if (reordering.value || isBundleFiltered.value || !bundle.id) return;
+  const list = [...permissionBundles.value];
+  const index = list.findIndex((item) => item.id === bundle.id);
+  const targetIndex = direction === 'up' ? index - 1 : index + 1;
+  if (index < 0 || targetIndex < 0 || targetIndex >= list.length) return;
+  const current = list[index];
+  const target = list[targetIndex];
+  if (!current || !target) return;
+  list[index] = target;
+  list[targetIndex] = current;
+  list.forEach((item, idx) => {
+    item.sort_order = (idx + 1) * 10;
+  });
+  permissionBundles.value = list;
+  const ids = list.map((item) => item.id).filter((id): id is number => typeof id === 'number');
+  reordering.value = true;
+  try {
+    await reorderSystemPermissionBundlesApi(ids, skipGlobalErrorHandler);
+    ElMessage.success('权限包顺序已保存');
+  } catch (error: unknown) {
+    notifyApiError(error, { messages: { default: '保存权限包顺序失败' } });
+    await loadData();
+  } finally {
+    reordering.value = false;
+  }
 }
 
 const dataRequest = createLatestRequest();
@@ -1662,13 +1728,13 @@ onMounted(loadData);
             stripe
             @selection-change="handleUserSelectionChange"
           >
-            <el-table-column type="selection" width="48" :selectable="canManageAccount" />
-            <el-table-column prop="username" label="账号" min-width="120" show-overflow-tooltip />
-            <el-table-column prop="display_name" label="姓名" min-width="100" show-overflow-tooltip />
-            <el-table-column prop="job_no_text" label="工号" width="100" />
-            <el-table-column prop="org_summary" label="部门/组别" min-width="160" show-overflow-tooltip />
+            <el-table-column type="selection" width="44" :selectable="canManageAccount" />
+            <el-table-column prop="username" label="账号" width="126" show-overflow-tooltip />
+            <el-table-column prop="display_name" label="姓名" width="92" show-overflow-tooltip />
+            <el-table-column prop="job_no_text" label="工号" width="90" show-overflow-tooltip />
+            <el-table-column prop="org_summary" label="部门/组别" min-width="210" show-overflow-tooltip />
             <el-table-column prop="role_names" label="角色" min-width="190" show-overflow-tooltip />
-            <el-table-column label="个人特批" width="96">
+            <el-table-column align="center" label="个人特批" width="88">
               <template #default="{ row }">
                 <el-button
                   v-if="row.override_count && canManagePermissions"
@@ -1684,15 +1750,15 @@ onMounted(loadData);
                 <span v-else class="muted-cell">-</span>
               </template>
             </el-table-column>
-            <el-table-column prop="employment_status_text" label="在职状态" width="90" />
-            <el-table-column label="状态" width="84">
+            <el-table-column align="center" prop="employment_status_text" label="在职状态" width="84" />
+            <el-table-column align="center" label="状态" width="78">
               <template #default="{ row }">
                 <el-tag size="small" :type="statusTagType(row.status)">
                   {{ row.status === 'active' ? '启用' : '禁用' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="管理身份" width="96">
+            <el-table-column align="center" label="管理身份" width="88">
               <template #default="{ row }">
                 <el-tag v-if="row.admin_identity === 'superuser'" size="small" type="danger">
                   超管
@@ -1703,32 +1769,34 @@ onMounted(loadData);
                 <span v-else class="muted-cell">-</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="230" fixed="right">
+            <el-table-column label="操作" width="248" fixed="right">
               <template #default="{ row }">
-                <el-button
-                  v-if="canManageAccount(row)"
-                  link
-                  type="primary"
-                  @click="openUserDialog(row)"
-                >
-                  编辑资料
-                </el-button>
-                <el-button
-                  v-if="canManagePermissions"
-                  link
-                  type="success"
-                  @click="openOverrideDialog(row)"
-                >
-                  个人权限
-                </el-button>
-                <el-button
-                  v-if="canManageAccount(row)"
-                  link
-                  type="warning"
-                  @click="openPasswordDialog(row)"
-                >
-                  账号密码
-                </el-button>
+                <div class="row-actions">
+                  <el-button
+                    v-if="canManageAccount(row)"
+                    link
+                    type="primary"
+                    @click="openUserDialog(row)"
+                  >
+                    编辑资料
+                  </el-button>
+                  <el-button
+                    v-if="canManagePermissions"
+                    link
+                    type="success"
+                    @click="openOverrideDialog(row)"
+                  >
+                    个人权限
+                  </el-button>
+                  <el-button
+                    v-if="canManageAccount(row)"
+                    link
+                    type="warning"
+                    @click="openPasswordDialog(row)"
+                  >
+                    账号密码
+                  </el-button>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -1760,14 +1828,37 @@ onMounted(loadData);
             </el-button>
           </div>
 
-          <el-table v-loading="loading" :data="rolesForTable" border stripe>
-            <el-table-column prop="sort_order" label="排序" width="72" />
-            <el-table-column prop="name" label="角色名称" min-width="140" />
-            <el-table-column prop="code" label="角色编码" min-width="180" show-overflow-tooltip />
-            <el-table-column prop="description" label="职责说明" min-width="220" show-overflow-tooltip />
-            <el-table-column prop="bundle_names" label="关联权限包" min-width="230" show-overflow-tooltip />
-            <el-table-column prop="permission_count" label="权限数" width="84" />
-            <el-table-column label="用户数" width="84">
+          <el-table v-loading="loading" :data="rolesForTable" border row-key="code" stripe>
+            <el-table-column align="center" label="序号" type="index" width="60" />
+            <el-table-column label="角色名称" width="156" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="primary-name">{{ row.name }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="关联权限包" min-width="220">
+              <template #default="{ row }">
+                <div v-if="row.bundle_list.length" class="inline-tag-list">
+                  <el-tag
+                    v-for="bundleName in row.bundle_list"
+                    :key="bundleName"
+                    effect="plain"
+                    size="small"
+                    type="info"
+                  >
+                    {{ bundleName }}
+                  </el-tag>
+                </div>
+                <span v-else class="muted-cell">-</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="description" label="职责说明" min-width="230" show-overflow-tooltip />
+            <el-table-column label="角色编码" width="205" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="code-cell">{{ row.code }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column align="center" prop="permission_count" label="权限数" width="78" />
+            <el-table-column align="center" label="用户数" width="78">
               <template #default="{ row }">
                 <el-button
                   v-if="canManageUsers && row.user_count"
@@ -1777,17 +1868,41 @@ onMounted(loadData);
                 >
                   {{ row.user_count }}
                 </el-button>
-                <span v-else>{{ row.user_count }}</span>
+                <span v-else class="muted-cell">{{ row.user_count }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="84">
+            <el-table-column align="center" label="状态" width="78">
               <template #default="{ row }">
                 <el-tag size="small" :type="statusTagType(row.status)">
                   {{ row.status === 'active' ? '启用' : '禁用' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="84" fixed="right">
+            <el-table-column align="center" label="顺序" width="96">
+              <template #default="{ row, $index }">
+                <el-space :size="6" class="sort-actions">
+                  <el-button
+                    class="sort-btn-square"
+                    :disabled="reordering || isRoleFiltered || $index === 0"
+                    plain
+                    size="small"
+                    :icon="ArrowUp"
+                    :title="isRoleFiltered ? '清空搜索后可调整顺序' : '上移'"
+                    @click="moveRoleOrder(row, 'up')"
+                  />
+                  <el-button
+                    class="sort-btn-square"
+                    :disabled="reordering || isRoleFiltered || $index >= rolesForTable.length - 1"
+                    plain
+                    size="small"
+                    :icon="ArrowDown"
+                    :title="isRoleFiltered ? '清空搜索后可调整顺序' : '下移'"
+                    @click="moveRoleOrder(row, 'down')"
+                  />
+                </el-space>
+              </template>
+            </el-table-column>
+            <el-table-column align="center" label="操作" width="76" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openRoleDialog(row)">
                   编辑
@@ -1826,22 +1941,58 @@ onMounted(loadData);
             </el-button>
           </div>
 
-          <el-table v-loading="loading" :data="bundlesForTable" border stripe>
-            <el-table-column prop="sort_order" label="排序" width="72" />
-            <el-table-column prop="module_name" label="业务模块" width="110" />
-            <el-table-column prop="name" label="权限包名称" min-width="150" />
-            <el-table-column prop="code" label="权限包编码" min-width="180" show-overflow-tooltip />
-            <el-table-column prop="description" label="功能说明" min-width="240" show-overflow-tooltip />
-            <el-table-column prop="role_names" label="关联角色" min-width="180" show-overflow-tooltip />
-            <el-table-column prop="permission_count" label="权限数" width="84" />
-            <el-table-column label="状态" width="84">
+          <el-table v-loading="loading" :data="bundlesForTable" border row-key="code" stripe>
+            <el-table-column align="center" label="序号" type="index" width="60" />
+            <el-table-column align="center" label="业务模块" width="104">
+              <template #default="{ row }">
+                <el-tag effect="plain" size="small">{{ row.module_name }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="权限包名称" width="160" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="primary-name">{{ row.name }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="description" label="功能说明" min-width="230" show-overflow-tooltip />
+            <el-table-column prop="role_names" label="关联角色" min-width="190" show-overflow-tooltip />
+            <el-table-column label="权限包编码" width="195" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="code-cell">{{ row.code }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column align="center" prop="permission_count" label="权限数" width="78" />
+            <el-table-column align="center" label="状态" width="78">
               <template #default="{ row }">
                 <el-tag size="small" :type="statusTagType(row.status)">
                   {{ row.status_text }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="84" fixed="right">
+            <el-table-column align="center" label="顺序" width="96">
+              <template #default="{ row, $index }">
+                <el-space :size="6" class="sort-actions">
+                  <el-button
+                    class="sort-btn-square"
+                    :disabled="reordering || isBundleFiltered || $index === 0"
+                    plain
+                    size="small"
+                    :icon="ArrowUp"
+                    :title="isBundleFiltered ? '清空筛选后可调整顺序' : '上移'"
+                    @click="moveBundleOrder(row, 'up')"
+                  />
+                  <el-button
+                    class="sort-btn-square"
+                    :disabled="reordering || isBundleFiltered || $index >= bundlesForTable.length - 1"
+                    plain
+                    size="small"
+                    :icon="ArrowDown"
+                    :title="isBundleFiltered ? '清空筛选后可调整顺序' : '下移'"
+                    @click="moveBundleOrder(row, 'down')"
+                  />
+                </el-space>
+              </template>
+            </el-table-column>
+            <el-table-column align="center" label="操作" width="76" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openBundleDialog(row)">
                   编辑
@@ -2394,22 +2545,17 @@ onMounted(loadData);
         <div class="dialog-section">
           <div class="dialog-section-title">角色信息</div>
           <el-row :gutter="12">
-            <el-col :span="12">
-              <el-form-item label="角色编码">
-                <el-input v-model="roleForm.code" :disabled="Boolean(roleForm.id)" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
+            <el-col :span="9">
               <el-form-item label="角色名称">
                 <el-input v-model="roleForm.name" />
               </el-form-item>
             </el-col>
-            <el-col :span="24">
-              <el-form-item label="描述">
-                <el-input v-model="roleForm.description" />
+            <el-col :span="9">
+              <el-form-item label="角色编码">
+                <el-input v-model="roleForm.code" :disabled="Boolean(roleForm.id)" />
               </el-form-item>
             </el-col>
-            <el-col :span="12">
+            <el-col :span="6">
               <el-form-item label="状态">
                 <el-select v-model="roleForm.status" style="width: 100%">
                   <el-option label="启用" value="active" />
@@ -2417,9 +2563,9 @@ onMounted(loadData);
                 </el-select>
               </el-form-item>
             </el-col>
-            <el-col :span="12">
-              <el-form-item label="排序">
-                <el-input-number v-model="roleForm.sort_order" :min="0" />
+            <el-col :span="24">
+              <el-form-item label="职责说明">
+                <el-input v-model="roleForm.description" placeholder="简明描述该角色适用的业务岗位与职责" />
               </el-form-item>
             </el-col>
           </el-row>
@@ -2490,13 +2636,13 @@ onMounted(loadData);
           <div class="dialog-section-title">权限包信息</div>
           <el-row :gutter="12">
             <el-col :span="12">
-              <el-form-item label="权限包编码">
-                <el-input v-model="bundleForm.code" :disabled="Boolean(bundleForm.id)" />
+              <el-form-item label="权限包名称">
+                <el-input v-model="bundleForm.name" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
-              <el-form-item label="包名称">
-                <el-input v-model="bundleForm.name" />
+              <el-form-item label="权限包编码">
+                <el-input v-model="bundleForm.code" :disabled="Boolean(bundleForm.id)" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -2517,11 +2663,6 @@ onMounted(loadData);
                   <el-option label="启用" value="active" />
                   <el-option label="禁用" value="disabled" />
                 </el-select>
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="排序">
-                <el-input-number v-model="bundleForm.sort_order" :min="0" />
               </el-form-item>
             </el-col>
             <el-col :span="24">
@@ -3136,6 +3277,45 @@ onMounted(loadData);
 .muted-cell {
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.primary-name {
+  font-weight: 500;
+  color: var(--el-text-color-primary);
+}
+
+.code-cell {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--el-text-color-secondary);
+}
+
+.inline-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sort-actions {
+  justify-content: center;
+}
+
+.sort-btn-square {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
 }
 
 .permission-search {

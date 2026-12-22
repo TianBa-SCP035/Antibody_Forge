@@ -264,6 +264,15 @@ def delete_role(
     return success({"message": "ok"})
 
 
+@router.post("/roles/reorder", dependencies=[require("system.role.manage", audit="调整角色顺序")])
+def reorder_roles(
+    data: dict,
+    db: Session = Depends(get_db),
+) -> dict:
+    service.reorder_roles(db, data.get("ids") or [])
+    return success({"message": "ok"})
+
+
 @router.get("/permissions", dependencies=[require("system.permission.manage")])
 def list_permissions() -> dict:
     return success({"items": service.list_permissions()})
@@ -290,6 +299,15 @@ def delete_permission_bundle(
     db: Session = Depends(get_db),
 ) -> dict:
     service.delete_permission_bundle(db, data)
+    return success({"message": "ok"})
+
+
+@router.post("/permission_bundles/reorder", dependencies=[require("system.permission.manage", audit="调整权限包顺序")])
+def reorder_permission_bundles(
+    data: dict,
+    db: Session = Depends(get_db),
+) -> dict:
+    service.reorder_permission_bundles(db, data.get("ids") or [])
     return success({"message": "ok"})
 
 

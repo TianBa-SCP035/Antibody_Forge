@@ -385,6 +385,7 @@ def list_roles(db: Session) -> list[dict[str, Any]]:
 
 def save_role(db: Session, data: dict[str, Any]) -> int:
     role_id = data.get("id")
+    is_create = not bool(role_id)
     if role_id:
         role = db.get(SysRole, int(role_id))
         if not role:
@@ -400,6 +401,9 @@ def save_role(db: Session, data: dict[str, Any]) -> int:
     for field in ["name", "description", "status", "sort_order"]:
         if field in data:
             setattr(role, field, data.get(field))
+    if is_create and not int(data.get("sort_order") or 0):
+        max_order = db.scalar(select(func.max(SysRole.sort_order))) or 0
+        role.sort_order = int(max_order) + 10
     db.flush()
     if "bundle_codes" in data:
         bundle_codes = _unique_strings(data.get("bundle_codes") or [])
@@ -407,6 +411,22 @@ def save_role(db: Session, data: dict[str, Any]) -> int:
         _replace_role_bundles(db, role.id, bundle_codes)
     db.commit()
     return role.id
+
+
+def reorder_roles(db: Session, ids: list[Any]) -> None:
+    ordered_ids = _unique_ints(ids or [])
+    if not ordered_ids:
+        raise ValueError("请提供角色排序列表")
+    all_roles = db.scalars(select(SysRole).order_by(SysRole.sort_order, SysRole.id)).all()
+    by_id = {role.id: role for role in all_roles}
+    missing = [rid for rid in ordered_ids if rid not in by_id]
+    if missing:
+        raise NotFoundError(f"角色不存在: {', '.join(str(item) for item in missing)}")
+    seen = set(ordered_ids)
+    final_roles = [by_id[rid] for rid in ordered_ids] + [role for role in all_roles if role.id not in seen]
+    for index, role in enumerate(final_roles, start=1):
+        role.sort_order = index * 10
+    db.commit()
 
 
 def delete_role(db: Session, role_id: int) -> None:
@@ -438,6 +458,7 @@ def save_permission_bundle(db: Session, data: dict[str, Any]) -> int:
         raise ValueError(f"高敏或总管理个人权限禁止放入共享权限包: {', '.join(forbidden)}")
 
     bundle_id = data.get("id")
+    is_create = not bool(bundle_id)
     if bundle_id:
         bundle = db.get(SysPermissionBundle, int(bundle_id))
         if not bundle:
@@ -452,6 +473,9 @@ def save_permission_bundle(db: Session, data: dict[str, Any]) -> int:
     for field in ["name", "module", "description", "status", "sort_order"]:
         if field in data:
             setattr(bundle, field, data.get(field))
+    if is_create and not int(data.get("sort_order") or 0):
+        max_order = db.scalar(select(func.max(SysPermissionBundle.sort_order))) or 0
+        bundle.sort_order = int(max_order) + 10
     if not bundle.name:
         raise ValueError("请输入权限包名称")
     if not bundle.module:
@@ -461,6 +485,26 @@ def save_permission_bundle(db: Session, data: dict[str, Any]) -> int:
     _replace_bundle_permissions(db, bundle.code, permission_codes)
     db.commit()
     return bundle.id
+
+
+def reorder_permission_bundles(db: Session, ids: list[Any]) -> None:
+    ordered_ids = _unique_ints(ids or [])
+    if not ordered_ids:
+        raise ValueError("请提供权限包排序列表")
+    all_bundles = db.scalars(
+        select(SysPermissionBundle).order_by(SysPermissionBundle.sort_order, SysPermissionBundle.id)
+    ).all()
+    by_id = {bundle.id: bundle for bundle in all_bundles}
+    missing = [bid for bid in ordered_ids if bid not in by_id]
+    if missing:
+        raise NotFoundError(f"权限包不存在: {', '.join(str(item) for item in missing)}")
+    seen = set(ordered_ids)
+    final_bundles = [by_id[bid] for bid in ordered_ids] + [
+        bundle for bundle in all_bundles if bundle.id not in seen
+    ]
+    for index, bundle in enumerate(final_bundles, start=1):
+        bundle.sort_order = index * 10
+    db.commit()
 
 
 def delete_permission_bundle(db: Session, data: dict[str, Any]) -> None:

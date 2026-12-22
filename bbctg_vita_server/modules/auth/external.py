@@ -1,10 +1,11 @@
 """外部系统（设备、第三方平台）调用的来源校验。
 
-令牌和 IP 白名单都在配置里，两项都配了就都要满足。亲和力外部下单必配令牌，其他接口留空不校验该项。
+亲和力外部下单只校验必配的来源 IP 白名单。其他接口按配置校验令牌和 IP，两项都配时都要满足。
 令牌只认请求头：放在 URL 里会进 Nginx 访问日志。
 """
 
 import hmac
+from ipaddress import ip_address
 
 from fastapi import HTTPException, Request
 
@@ -42,11 +43,19 @@ def require_order_sync_caller(request: Request) -> None:
 
 
 def require_affinity_caller(request: Request) -> None:
-    """外部下单可指定创建人，未配置专用令牌时禁止接收。"""
-    settings = get_settings()
-    if not settings.affinity_receive_token.strip():
+    """只接受指定来源的外部订单，代理转发的地址由 ASGI 服务器按信任配置解析。"""
+    try:
+        allowed = {ip_address(ip) for ip in _ip_list(get_settings().affinity_receive_ips)}
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="亲和力检测外部接收未启用") from exc
+    if not allowed:
         raise HTTPException(status_code=503, detail="亲和力检测外部接收未启用")
-    check_external_caller(request, settings.affinity_receive_token, settings.affinity_receive_ips)
+    try:
+        client_ip = ip_address(request.client.host) if request.client else None
+    except ValueError:
+        client_ip = None
+    if client_ip not in allowed:
+        raise HTTPException(status_code=403, detail="调用方不在允许列表")
 
 
 def require_supernatant_caller(request: Request) -> None:

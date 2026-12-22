@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from core.response import success
 from db.session import get_db
 from integrations.drm_service import encrypted_download
-from modules.auth.external import CALLBACK_TOKEN_HEADER, require_affinity_caller
+from modules.auth.external import require_affinity_caller
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.discovery.affinity_detection import service
 from modules.system.audit_context import AuditAction
@@ -129,9 +129,9 @@ def create_order(
 @receive_router.post(
     "/receive",
     summary="外部系统新增亲和力检测订单",
+    responses={403: {"description": "来源 IP 不在白名单"}, 503: {"description": "来源 IP 白名单未配置或格式错误"}},
     dependencies=[audit(AuditAction("discovery.affinity_detection.receive", "接收亲和力检测订单", "create", "affinity_detection"))],
     openapi_extra={
-        "parameters": [{"in": "header", "name": CALLBACK_TOKEN_HEADER, "required": True, "schema": {"type": "string"}}],
         "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
             "type": "object", "minProperties": 1, "additionalProperties": False, "properties": {
                 "data": {"type": "string", "contentMediaType": "application/json",
@@ -143,7 +143,7 @@ def create_order(
     },
 )
 async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict:
-    """20 个业务字段均选填。仅传附件时可省略 data，多个附件重复传 files。每次成功均新增一条。"""
+    """仅允许白名单 IP 调用，无需令牌。20 个业务字段均选填。仅传附件时可省略 data，多个附件重复传 files。每次成功均新增一条。"""
     # 鉴权通过后才解析附件；限定字段名和个数，避免调用方传错名称却静默丢失附件。
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise HTTPException(status_code=415, detail="请使用 multipart/form-data 提交订单")

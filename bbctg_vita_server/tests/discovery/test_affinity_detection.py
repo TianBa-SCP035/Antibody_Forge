@@ -1,5 +1,4 @@
 import json
-import secrets
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,9 +41,9 @@ class AffinityTests(DbTestCase):
 
         app.dependency_overrides[get_db] = session
         app.dependency_overrides[get_user_context] = lambda: self.user
-        self.client = TestClient(app)
+        self.client = TestClient(app, client=("192.0.2.10", 50000))
         self.addCleanup(self.client.close)
-        self.external = SimpleNamespace(affinity_receive_token=secrets.token_urlsafe(32), affinity_receive_ips="")
+        self.external = SimpleNamespace(affinity_receive_ips="192.0.2.1, 192.0.2.10")
         caller = patch("modules.auth.external.get_settings", return_value=self.external)
         caller.start()
         self.addCleanup(caller.stop)
@@ -61,24 +60,32 @@ class AffinityTests(DbTestCase):
 
     def receive(self, values, files=(), **extra):
         return self.client.post(
-            BASE + "/receive", headers={"X-Callback-Token": self.external.affinity_receive_token},
+            BASE + "/receive",
             files=[("data", (None, json.dumps(values, ensure_ascii=False))), *[("files", f) for f in files], *extra.items()],
         )
 
-    def test_receive_requires_dedicated_token_and_allowed_ip(self):
+    def test_receive_requires_valid_ip_allowlist(self):
         url = BASE + "/receive"
-        self.assertEqual(self.client.post(url).status_code, 401)
-        self.assertEqual(self.client.post(url, headers={"X-Callback-Token": "wrong"}).status_code, 401)
+        for ips in ("", " ,  , ", "*", "192.0.2.0/24", "192.0.2.10,invalid"):
+            with self.subTest(ips=ips):
+                self.external.affinity_receive_ips = ips
+                self.assertEqual(self.receive({}).status_code, 503)
         self.external.affinity_receive_ips = "192.0.2.1"
         self.assertEqual(self.receive({}).status_code, 403)
-        self.external.affinity_receive_token = ""
-        self.assertEqual(self.client.post(url).status_code, 503)
+        headers = {"X-Forwarded-For": "192.0.2.1", "X-Real-IP": "192.0.2.1", "X-Callback-Token": "unused"}
+        self.assertEqual(self.client.post(url, headers=headers).status_code, 403)
         self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
+
+    def test_receive_allowlist_supports_ipv6(self):
+        self.external.affinity_receive_ips = "2001:db8::1"
+        client = TestClient(self.client.app, client=("2001:db8:0:0:0:0:0:1", 50000))
+        self.addCleanup(client.close)
+        res = client.post(BASE + "/receive", files={"data": (None, "{}")})
+        self.assertEqual(res.status_code, 200, res.text)
 
     @mock_download_drm
     def test_receive_stores_all_fields_and_files_without_page_login(self):
         self.client.app.dependency_overrides.pop(get_user_context)
-        self.external.affinity_receive_ips = "testclient"
         values = {
             "target_name": "示例靶点", "project_group_code": "G01", "experiment_project_code": "E01",
             "notebook_no": "N01", "is_customer_project": False, "created_by": "外部创建人",
@@ -95,8 +102,7 @@ class AffinityTests(DbTestCase):
         self.assertEqual(res.json(), {"code": 0, "data": {
             "id": order_id, "experiment_project_code": "E01", "attachment_count": 4,
         }})
-        headers = {"X-Callback-Token": self.external.affinity_receive_token}
-        self.assertEqual(self.client.post(BASE + "/list", headers=headers, json={}).status_code, 401)
+        self.assertEqual(self.client.post(BASE + "/list", json={}).status_code, 401)
         self.user.permissions = [PAGE]
         self.client.app.dependency_overrides[get_user_context] = lambda: self.user
         row = self.client.post(BASE + "/list", json={"created_by": "外部创建人"}).json()["data"]["items"][0]
@@ -124,7 +130,7 @@ class AffinityTests(DbTestCase):
                 self.assertIsNotNone(row.ordered_at)
 
         response = self.client.post(
-            BASE + "/receive", headers={"X-Callback-Token": self.external.affinity_receive_token},
+            BASE + "/receive",
             files={"files": ("仅附件.pdf", b"%PDF-1.7")},
         )
         self.assertEqual(response.status_code, 200, response.text)

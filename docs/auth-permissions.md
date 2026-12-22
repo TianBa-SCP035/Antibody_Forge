@@ -225,7 +225,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 各模块的开始、结束、删除、交接只给上表里的模块管理人，以及分子总管理（`molecular.total_admin`）。编辑码点不了这些按钮。这些管理人码不进共享角色包。
 
-未读记在 `molecular_menu_pending`，只给该模块管理人和杨静，编辑和查看不显示，0 不显示。打开列表 `POST /api/molecular-cell/menu-unread/view` 仍是 `audit_quiet`，不清数字。登记和清理均按菜单、单据种类、单据 ID 匹配，同一事务重复登记只记一次。引物库、文库构建、转染与表达、检测与合成、mRNA 库不返回未读。每周需求只把已确认且 `exported_on` 为空的行算进角标，正式导出写下首次日期时清掉这一行，下载副本不清，已经导出的旧行靠计数条件排除。NGS 入库记录按 `batch_key` 去重，同一批算 1；该库批次已有图片的行不计入，这一批还有没图的未清行时数字不减完；删图不把未读加回来。批次为空、仅含空格或找不到关联入库记录时逐行计数。出库审核里 mRNA 已通过不计入，细胞须已通过且申请单整批质控图都在才不计入。LNP 下单点了构建开始不计入，状态是有质粒的点了线性开始才不计入。已经满足条件的旧行靠计数排除。
+未读记在 `molecular_menu_pending`，只给该模块管理人和分子总管理（`molecular.total_admin`），编辑和查看不显示，0 不显示。打开列表 `POST /api/molecular-cell/menu-unread/view` 仍是 `audit_quiet`，不清数字。登记和清理均按菜单、单据种类、单据 ID 匹配，同一事务重复登记只记一次。引物库、文库构建、转染与表达、检测与合成、mRNA 库不返回未读。每周需求只把已确认且 `exported_on` 为空的行算进角标，正式导出写下首次日期时清掉这一行，下载副本不清，已经导出的旧行靠计数条件排除。NGS 入库记录按 `batch_key` 去重，同一批算 1；该库批次已有图片的行不计入，这一批还有没图的未清行时数字不减完；删图不把未读加回来。批次为空、仅含空格或找不到关联入库记录时逐行计数。出库审核里 mRNA 已通过不计入，细胞须已通过且申请单整批质控图都在才不计入。LNP 下单点了构建开始不计入，状态是有质粒的点了线性开始才不计入。已经满足条件的旧行靠计数排除。
 
 [文库构建](./modules/molecular-cell/library-construction.md) 的 `/api/molecular-cell/library-orders` 写接口在路由上声明操作日志名称，包括单据、出库审核及质控、文件和目录的写入。`/catalog/export` 虽用 POST，仍按页面权限检查，不记操作日志。路径预检 `/files/preflight` 和候选查询 `/cell_checkout/candidates` 使用 `audit_quiet()`，目录查询和全选 ID 也不记操作日志。取消通过 `/save` 更新状态。仅改质检结论、质检人、质检日期、质检说明时，`/save` 也接受 `molecular.library.file.manage`；`/batch_save` 要求每条都满足该条件。`POST /handoff` 与 `GET /by-discovery` 同时接受 `discovery.workbench.edit`。
 
@@ -287,7 +287,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 - `molecular_collab`（分子协作）：A 组、B 组、对照药各自的页面和普通编辑，检测与合成仅页面，另含 `molecular.page.library`、`molecular.library.edit`、`molecular.library.type.phage_display`，共 10 码。单独使用时，文库范围限「噬菌体展示」，包含普通编辑，并非只读。
 - `molecular_transfection_edit`（转染与表达编辑）：仅 `molecular.page.transfection` 和 `molecular.transfection.edit`，共 2 码。两个包都不含管理、审核和系统权限。
 
-先核对工号与完整申请范围，批量设置选「追加到原有角色」。普通账号的文库类型码取并集，但从未指定类型变为指定类型可能收窄范围，七种全选则范围为空。追加前后都要核对有效查看和编辑范围。只需部分能力时不授整包。角色接管已有个人允许时，确认权限与范围后再移除重复允许，保留原审批审计、其他特批和个人禁止。
+先核对工号与完整申请范围，批量设置选「追加到原有角色」。普通账号的文库类型码取正向并集；若持有 `molecular.library.type.all` 则始终不收窄类型范围，否则配齐七种即为全部七种。追加前后都要核对有效查看和编辑范围。只需部分能力时不授整包。角色接管已有个人允许时，确认权限与范围后再移除重复允许，保留原审批审计、其他特批和个人禁止。
 
 ### 2.9 细胞系构建（`cell_line.*`）
 

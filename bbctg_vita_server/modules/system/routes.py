@@ -233,8 +233,9 @@ def save_user_permission_overrides(
     user_id: int,
     data: dict,
     db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    service.save_user_permission_overrides(db, int(user_id), data)
+    service.save_user_permission_overrides(db, int(user_id), data, actor=current_user)
     return success({"message": "ok"})
 
 

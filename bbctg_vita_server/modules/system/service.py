@@ -279,10 +279,19 @@ def get_user_permission_overrides(db: Session, user_id: int) -> dict[str, Any]:
     }
 
 
-def save_user_permission_overrides(db: Session, user_id: int, data: dict[str, Any]) -> None:
-    user = db.get(SysUser, user_id)
-    if not user:
-        raise NotFoundError("用户不存在")
+def save_user_permission_overrides(
+    db: Session,
+    user_id: int,
+    data: dict[str, Any],
+    *,
+    actor: SysUser | None = None,
+) -> None:
+    if actor is not None:
+        user = _get_manageable_user(db, user_id, actor)
+    else:
+        user = db.get(SysUser, user_id)
+        if not user:
+            raise NotFoundError("用户不存在")
 
     allow_codes = {str(code) for code in data.get("allow_codes") or [] if code}
     deny_codes = {str(code) for code in data.get("deny_codes") or [] if code}
@@ -301,6 +310,14 @@ def save_user_permission_overrides(db: Session, user_id: int, data: dict[str, An
             )
         ).all()
     }
+    if actor is not None and not actor.is_superuser:
+        touched_sensitive = sorted(
+            code
+            for code in BUNDLE_FORBIDDEN_CODES
+            if desired.get(code) != (existing[code].effect if code in existing else None)
+        )
+        if touched_sensitive:
+            raise ForbiddenError(f"只有超级管理员可以变更四类高敏与总管理个人特批权限: {', '.join(touched_sensitive)}")
     for code, row in existing.items():
         if code not in desired:
             db.delete(row)

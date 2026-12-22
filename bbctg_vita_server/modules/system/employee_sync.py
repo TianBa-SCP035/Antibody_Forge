@@ -282,6 +282,7 @@ def _apply_employee_update(
         # 仅当本次由在职变为离职时禁用账号；已离职但仍启用的账号保持原状。
         if user.employment_status != "resigned":
             updates["status"] = "disabled"
+            updates["is_superuser"] = False
             disabled_account = True
 
     for field, value in updates.items():

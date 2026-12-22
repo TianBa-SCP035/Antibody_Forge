@@ -369,4 +369,59 @@ class PermissionRegistryIntegrityTests(unittest.TestCase):
                     },
                 )
 
+    def test_personal_override_requires_superuser_for_forbidden_codes_and_superuser_targets(self):
+        from core.errors import ForbiddenError
+        from models.system import SysUser, SysUserPermissionOverride
+        from modules.system import service as system_service
+        from tests.support import DbTestCase
+
+        class _OverrideGuardCase(DbTestCase):
+            tables = (SysUser, SysUserPermissionOverride)
+
+        case = _OverrideGuardCase()
+        case.setUp()
+        try:
+            super_actor = SysUser(username="root", password_hash="x", is_superuser=True, status="active")
+            normal_actor = SysUser(username="sysadmin", password_hash="x", is_superuser=False, status="active")
+            target = SysUser(username="target", password_hash="x", is_superuser=False, status="active")
+            case.db.add_all([super_actor, normal_actor, target])
+            case.db.commit()
+
+            with self.assertRaises(ForbiddenError):
+                system_service.save_user_permission_overrides(
+                    case.db,
+                    target.id,
+                    {"allow_codes": ["molecular.total_admin"], "deny_codes": []},
+                    actor=normal_actor,
+                )
+            with self.assertRaises(ForbiddenError):
+                system_service.save_user_permission_overrides(
+                    case.db,
+                    super_actor.id,
+                    {"allow_codes": ["serum.page.list"], "deny_codes": []},
+                    actor=normal_actor,
+                )
+            system_service.save_user_permission_overrides(
+                case.db,
+                target.id,
+                {"allow_codes": ["molecular.total_admin", "serum.page.list"], "deny_codes": [], "reason": "特批"},
+                actor=super_actor,
+            )
+            # 普通权限管理员在不触碰高敏特批码原状态时仍可调整普通个人覆盖
+            system_service.save_user_permission_overrides(
+                case.db,
+                target.id,
+                {"allow_codes": ["molecular.total_admin"], "deny_codes": [], "reason": "微调普通码"},
+                actor=normal_actor,
+            )
+            with self.assertRaises(ForbiddenError):
+                system_service.save_user_permission_overrides(
+                    case.db,
+                    target.id,
+                    {"allow_codes": [], "deny_codes": []},
+                    actor=normal_actor,
+                )
+        finally:
+            case.tearDown()
+
 

@@ -834,6 +834,51 @@ class PackageStatsTests(DbTestCase):
         self.assertEqual(rows_res.status_code, 200, rows_res.text)
         self.assertEqual(rows_res.json()["data"]["handlers"], list(service.DEFAULT_HANDLERS))
 
+    def test_list_handlers_queries_rbac_holders_and_skips_overlong_names(self):
+        from models.system import (
+            SysPermissionBundle,
+            SysPermissionBundleItem,
+            SysRole,
+            SysRolePermissionBundle,
+            SysUser,
+            SysUserPermissionOverride,
+            SysUserRole,
+        )
+
+        for model in (
+            SysUser,
+            SysRole,
+            SysUserRole,
+            SysPermissionBundle,
+            SysPermissionBundleItem,
+            SysRolePermissionBundle,
+            SysUserPermissionOverride,
+        ):
+            model.__table__.create(self.db.get_bind(), checkfirst=True)
+
+        bundle = SysPermissionBundle(code="pkg_ps_edit", name="分包统计编辑", module="discovery", status="active")
+        item = SysPermissionBundleItem(bundle_code="pkg_ps_edit", permission_code="discovery.package_stats.edit")
+        role = SysRole(code="ps_editor", name="分包统计专员", status="active")
+        self.db.add_all([bundle, item, role])
+        self.db.flush()
+        self.db.add(SysRolePermissionBundle(role_id=role.id, bundle_code="pkg_ps_edit"))
+
+        u1 = SysUser(username="u1", password_hash="x", display_name="王新宇", status="active", employment_status="active")
+        u2 = SysUser(username="u2", password_hash="x", display_name="苏正凤", status="active", employment_status="active")
+        u_resigned = SysUser(username="u3", password_hash="x", display_name="离职人", status="active", employment_status="resigned")
+        u_overlong = SysUser(username="u4", password_hash="x", display_name="甲" * 65, status="active", employment_status="active")
+        self.db.add_all([u1, u2, u_resigned, u_overlong])
+        self.db.flush()
+        self.db.add_all([
+            SysUserRole(user_id=u1.id, role_id=role.id),
+            SysUserRole(user_id=u_resigned.id, role_id=role.id),
+            SysUserPermissionOverride(user_id=u2.id, permission_code="discovery.package_stats.edit", effect="allow"),
+            SysUserPermissionOverride(user_id=u_overlong.id, permission_code="discovery.package_stats.edit", effect="allow"),
+        ])
+        self.db.commit()
+
+        self.assertEqual(service.list_handlers(self.db), ["苏正凤", "王新宇"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -459,6 +459,7 @@ class EmployeeSyncTests(DbTestCase):
             job_no="E088",
             display_name="离职员工",
             employment_status="active",
+            is_superuser=True,
             status="active",
         )
         active_user = SysUser(
@@ -488,6 +489,9 @@ class EmployeeSyncTests(DbTestCase):
 
         self.assertEqual(result["disabled_on_resignation"], 1)
         self.assertEqual(result["revoked_permissions_on_resignation"], 1)
+        self.db.refresh(resigned_user)
+        self.assertFalse(resigned_user.is_superuser)
+        self.assertEqual(resigned_user.status, "disabled")
         self.assertEqual(
             list(self.db.scalars(select(SysUserRole.user_id)).all()),
             [active_user.id],

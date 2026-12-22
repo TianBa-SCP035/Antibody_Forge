@@ -83,7 +83,13 @@ def list_handlers(db: Session) -> list[str]:
         )
         .order_by(SysUser.id)
     ).all()
-    cleaned = list(dict.fromkeys(str(name).strip() for name in names if str(name or "").strip()))
+    cleaned = list(
+        dict.fromkeys(
+            text
+            for name in names
+            if (text := str(name or "").strip()) and len(text) <= 64
+        )
+    )
     if not cleaned:
         return list(DEFAULT_HANDLERS)
     return [h for h in DEFAULT_HANDLERS if h in cleaned] + [h for h in cleaned if h not in DEFAULT_HANDLERS]

@@ -77,7 +77,7 @@ def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)
     "/save",
     dependencies=[
         # 页面码保留总管理原有入口，不能单独授权保存。
-        require(EDIT_PERMISSION, MANAGE_PERMISSION, PAGE_PERMISSION, audit="保存B组抗原细胞系质粒构建"),
+        require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, PAGE_PERMISSION, audit="保存B组抗原细胞系质粒构建"),
         Depends(_require_edit_or_manage),
     ],
 )

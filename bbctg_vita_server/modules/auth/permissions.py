@@ -108,7 +108,7 @@ class PermissionRequirement:
     """路由依赖：有任一权限码即放行，否则按第一个权限码的文案返回 403。
 
     audit 是这个接口的操作日志名称，记在第一个能产生日志的权限码上。
-    holder_only 时超级管理员不因全码放行。include_total_admin 时总管理工号 BJ1404 仍放行。
+    holder_only 时超级管理员不因全码放行。include_total_admin 时分子总管理（molecular.total_admin）仍放行。
     """
 
     codes: tuple[str, ...]
@@ -137,7 +137,7 @@ def require(*codes: str, audit: str | None = None) -> params.Depends:
 
 
 def require_holder(*codes: str, audit: str | None = None, include_total_admin: bool = True) -> params.Depends:
-    """有任一权限码才放行。超级管理员不放行。include_total_admin 时工号 BJ1404 也放行。"""
+    """有任一权限码才放行。超级管理员不放行。include_total_admin 时分子总管理（molecular.total_admin）也放行。"""
     return _checked_dependency(PermissionRequirement(codes, audit, holder_only=True, include_total_admin=include_total_admin))
 
 

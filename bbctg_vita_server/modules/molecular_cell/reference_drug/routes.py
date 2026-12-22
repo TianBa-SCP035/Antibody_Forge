@@ -67,7 +67,7 @@ def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)
     "/save",
     dependencies=[
         # 页面码保留总管理原有入口，不能单独授权保存。
-        require(EDIT_PERMISSION, MANAGE_PERMISSION, PAGE_PERMISSION, audit="保存对照药合成"),
+        require(EDIT_PERMISSION, MANAGE_PERMISSION, TOTAL_ADMIN_PERMISSION, PAGE_PERMISSION, audit="保存对照药合成"),
         Depends(_require_edit_or_manage),
     ],
 )

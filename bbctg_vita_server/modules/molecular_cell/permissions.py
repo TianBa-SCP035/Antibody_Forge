@@ -80,8 +80,8 @@ def inbound_record_closed_access(
 ) -> ClosedLibraryAccess | None:
     """NGS 入库记录页：持入库管理人码的人能看、传图、删除这四类，含浆细胞其它样品。
 
-    超级管理员仍不收窄。没有这个码的人与文库构建同一套工号名单。
-    不改 CLOSED_LIBRARY_VIEW_JOBS / CLOSED_LIBRARY_EDIT_JOBS，文库构建不走这里。
+    超级管理员仍不收窄。没有这个码的人与文库构建同一套 closed_types.* 规则。
+    文库构建不走这里。
     """
     access = closed_library_access(permissions, is_superuser, job_no)
     if access is None or INBOUND_MANAGE_PERMISSION not in set(permissions):
@@ -97,9 +97,8 @@ def checkout_review_closed_access(
 ) -> ClosedLibraryAccess | None:
     """出库审核页：持出库管理人码或细胞审核码的人能看、能审这四类。
 
-    超级管理员仍不收窄。只有查看码、没有这两个码的人与文库构建同一套工号名单。
-    编辑集合保持原文库名单，浆细胞样品类型空着或不是 Nano/Lite 的仍只给两个负责人。
-    不改 CLOSED_LIBRARY_VIEW_JOBS / CLOSED_LIBRARY_EDIT_JOBS，文库构建不走这里。
+    超级管理员仍不收窄。只有查看码、没有这两个码的人与文库构建同一套 closed_types.* 规则。
+    编辑集合保持原文库 closed_types.edit 口径，文库构建不走这里。
     """
     access = closed_library_access(permissions, is_superuser, job_no)
     if access is None:

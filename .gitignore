@@ -12,6 +12,9 @@
 .ruff_cache/
 .pytest_cache/
 /outbox/
+/drop-*.txt
+/drop-*.log
+/.test-out.*
 
 # === 2. 后端规则 ===
 

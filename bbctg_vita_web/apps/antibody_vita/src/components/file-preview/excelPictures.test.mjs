@@ -260,6 +260,36 @@ test('亲和力表只加宽 Ligand Name 到 kd，曲线列和 Result 不动', ()
   assert.equal(laid[6], 90)
 })
 
+test('亲和力表真实表头加宽到最右侧 kd，前面的 KD 不提前收住', () => {
+  const texts = [
+    { row: 0, col: 0, text: 'Ligand Name' },
+    { row: 0, col: 1, text: 'Capture level(RU)' },
+    { row: 0, col: 2, text: 'Analyte Set Name' },
+    { row: 0, col: 3, text: 'Association(RU)' },
+    { row: 0, col: 4, text: 'KD' },
+    { row: 0, col: 5, text: 'ka (1/Ms)' },
+    { row: 0, col: 6, text: 'kd (1/s)' },
+    { row: 0, col: 7, text: 'Result diagram' },
+    { row: 0, col: 8, text: 'Result' },
+    { row: 1, col: 0, text: '001-20R503_RMBKS1AABR4I' },
+    { row: 1, col: 4, text: '1.23E-09' },
+    { row: 1, col: 5, text: '2.34E+05' },
+    { row: 1, col: 6, text: '3.45E-04' },
+    { row: 1, col: 8, text: 'Negative' },
+  ]
+  const before = [80, 80, 80, 80, 80, 80, 80, 420, 90]
+  const laid = layoutFitHeaderRange(texts, before, 0, 0, 'ligand name', 'kd', AFFINITY_FONT_PX)
+  assert.ok(laid[0] >= affinityTextWidth('001-20R503_RMBKS1AABR4I', AFFINITY_FONT_PX))
+  assert.ok(laid[1] >= affinityTextWidth('Capture level(RU)', AFFINITY_FONT_PX))
+  assert.ok(laid[4] >= affinityTextWidth('KD', AFFINITY_FONT_PX))
+  assert.ok(laid[5] >= affinityTextWidth('ka (1/Ms)', AFFINITY_FONT_PX))
+  assert.ok(laid[6] >= affinityTextWidth('kd (1/s)', AFFINITY_FONT_PX))
+  assert.ok(laid[5] > before[5])
+  assert.ok(laid[6] > before[6])
+  assert.equal(laid[7], 420)
+  assert.equal(laid[8], 90)
+})
+
 test('样品信息表只加宽 Serial number 到 mole', () => {
   const texts = [
     { row: 0, col: 0, text: 'Serial number' },
@@ -282,6 +312,33 @@ test('样品信息表只加宽 Serial number 到 mole', () => {
   assert.equal(laid[4], 72)
   const missed = layoutFitHeaderRange(texts, before, 0, 0, 'ligand name', 'kd', PREVIEW_FONT_PX)
   assert.deepEqual(missed, before)
+})
+
+test('样品信息表真实末列 molecular weight 也完整加宽', () => {
+  const texts = [
+    { row: 0, col: 0, text: 'Serial number ' },
+    { row: 0, col: 1, text: 'Simple ID' },
+    { row: 0, col: 2, text: 'Item number' },
+    { row: 0, col: 3, text: 'Conc（mg/ml）' },
+    { row: 0, col: 4, text: 'Name of analyte' },
+    { row: 0, col: 8, text: 'Batch number' },
+    { row: 0, col: 9, text: 'molecular weight' },
+    { row: 1, col: 0, text: '1' },
+    { row: 1, col: 1, text: '001-20R503_RMBKS1AABR4I_h1.0' },
+    { row: 1, col: 9, text: '44340' },
+  ]
+  const before = [72, 72, 72, 72, 72, 72, 72, 72, 72, 72]
+  const laid = layoutFitHeaderRange(texts, before, 0, 0, 'serial number', 'mole', PREVIEW_FONT_PX)
+  assert.ok(laid[0] >= affinityTextWidth('Serial number', PREVIEW_FONT_PX))
+  assert.ok(laid[1] >= affinityTextWidth('001-20R503_RMBKS1AABR4I_h1.0', PREVIEW_FONT_PX))
+  assert.ok(laid[4] >= affinityTextWidth('Name of analyte', PREVIEW_FONT_PX))
+  assert.ok(laid[9] >= affinityTextWidth('molecular weight', PREVIEW_FONT_PX))
+  const chinese = layoutFitHeaderRange([
+    { row: 0, col: 0, text: 'Serial number' },
+    { row: 0, col: 1, text: 'Simple ID' },
+    { row: 0, col: 2, text: '分子量（Da）' },
+  ], [72, 72, 72], 0, 0, 'serial number', 'mole', PREVIEW_FONT_PX)
+  assert.ok(chinese[2] >= affinityTextWidth('分子量（Da）', PREVIEW_FONT_PX))
 })
 
 test('Result 列按格子原文筛选，别的字对不上', () => {

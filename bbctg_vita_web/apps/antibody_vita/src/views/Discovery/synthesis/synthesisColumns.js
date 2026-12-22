@@ -1248,12 +1248,12 @@ function localTodayStamp() {
   return `${today.getFullYear()}-${month}-${day}`;
 }
 
-/** 靶点名称这一格的底色。肿瘤细胞系优先铺黄，其次手标，否则 T/B 作用细胞铺同样的黄。 */
+/** 靶点名称这一格的底色。肿瘤细胞系优先铺黄，其次手标颜色。 */
 export function targetNameTone(row) {
   if (normalizeCellLineText(row?.tumor_cell_line)) return 'yellow';
   const marked = String(row?.target_color || '').trim();
   if (marked) return marked;
-  return row?.target_tb_cell ? 'yellow' : '';
+  return '';
 }
 
 export const CELL_LINE_MAX_LENGTH = 200;

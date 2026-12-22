@@ -107,6 +107,10 @@ export function saveDetectionWellTotal(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/product/well-total`, data, { timeout: PRODUCT_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function saveDetectionDetectTarget(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/product/detect-target`, data, { timeout: PRODUCT_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function uploadDetectionElisa(plateId: number, file: File, version?: string) {
   const form = new FormData();
   form.append('plate_id', String(plateId));

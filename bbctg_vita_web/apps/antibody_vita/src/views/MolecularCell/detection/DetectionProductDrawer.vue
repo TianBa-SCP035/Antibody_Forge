@@ -78,8 +78,7 @@
         </section>
         <section :class="{ 'product-card': embedded }">
           <template v-if="embedded">
-            <h3 class="product-card-title">检测信息</h3>
-            <p class="product-card-sub">产物检测靶标与阳性对照</p>
+            <h3 class="product-card-title detect-info-title">检测信息</h3>
           </template>
           <div class="product-pair">
         <section v-if="!embedded">
@@ -181,6 +180,19 @@
           </ElTable>
         </section>
       </div>
+          <div v-if="embedded" class="detect-target-row">
+            <span class="detect-target-label">检测靶标</span>
+            <ElInput
+              v-if="editing"
+              :model-value="detectTargetText"
+              size="small"
+              maxlength="500"
+              :disabled="saving || loading || loadFailed || !canFillDetectTarget"
+              @update:model-value="setDetectTarget"
+              @blur="commitDetectTarget"
+            />
+            <span v-else class="drawer-readonly detect-target-text">{{ detectTargetText }}</span>
+          </div>
         </section>
       </div>
 
@@ -640,6 +652,7 @@ import {
   saveDetectionProduct,
   saveDetectionWellOverrides,
   saveDetectionWellTotal,
+  saveDetectionDetectTarget,
   uploadDetectionElisa,
   uploadDetectionFacs,
   uploadDetectionFile,
@@ -747,6 +760,7 @@ export default {
       facsActiveKey: '',
       activePlate: '',
       detectionWellTotals: {},
+      detectTargetDrafts: {},
       assayView: 'elisa',
       activeResultKey: '',
       facsBoardOverrides: null,
@@ -761,6 +775,8 @@ export default {
       savedSnapshot: '',
       contentVersion: '',
       wellTotalSaving: null,
+      detectTargetSaving: null,
+      productWriteTail: null,
       previewVisible: false,
       previewUrl: '',
       previewFileId: null,
@@ -805,6 +821,7 @@ export default {
         positive: item.positive,
         positive_overrides: item.positive_overrides,
         well_total: item.well_total ?? null,
+        detect_target: item.detect_target || '',
         original_name: item.original_name || '',
         created_at: item.created_at || '',
         has_file: true,
@@ -949,6 +966,35 @@ export default {
       }
       return tabs
     },
+    currentDetectTargetPlate() {
+      if (!this.embedded || !(this.embeddedResultTabs || []).length) return null
+      if (this.assayView === 'facs') {
+        const heat = this.activeFacsDetection
+        if (!heat?.file_id || this.isFacsControl(heat)) return null
+        return {
+          _heatmap: true,
+          file_id: heat.file_id,
+          id: `file-${heat.file_id}`,
+          detect_target: heat.detect_target || '',
+          original_name: heat.original_name || '',
+        }
+      }
+      const plate = this.activeDetection
+      if (!plate || String(plate.original_name || '').includes('对照板')) return null
+      return plate
+    },
+    canFillDetectTarget() {
+      return Boolean(this.embedded && this.canEdit && this.editing && this.currentDetectTargetPlate)
+    },
+    detectTargetText() {
+      const plate = this.currentDetectTargetPlate
+      if (!plate) return ''
+      const key = this.detectTargetKey(plate)
+      if (Object.prototype.hasOwnProperty.call(this.detectTargetDrafts, key)) {
+        return String(this.detectTargetDrafts[key] ?? '')
+      }
+      return String(plate.detect_target || '')
+    },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
       return {
@@ -1057,7 +1103,7 @@ export default {
       const seq = this.openSeq
       const orderId = this.row?.id
       if (!orderId) return
-      const task = this.persistDetectionWellTotal(plate, ref, stored, previous, seq, orderId)
+      const task = this.enqueueProductWrite(() => this.persistDetectionWellTotal(plate, ref, stored, previous, seq, orderId))
       this.wellTotalSaving = task
       try {
         await task
@@ -1074,6 +1120,115 @@ export default {
         // 失焦保存自己已经提示过。
       }
     },
+    enqueueProductWrite(work) {
+      const prev = this.productWriteTail || Promise.resolve()
+      const next = prev.then(() => work(), () => work())
+      this.productWriteTail = next.then(() => undefined, () => undefined)
+      return next
+    },
+    detectTargetKey(plate) {
+      const ref = this.plateRef(plate)
+      if (ref?.id) return `${ref.kind}-${ref.id}`
+      return this.plateKey(plate, 0)
+    },
+    setDetectTarget(raw) {
+      const plate = this.currentDetectTargetPlate
+      if (!plate || !this.canFillDetectTarget) return
+      this.detectTargetDrafts[this.detectTargetKey(plate)] = String(raw ?? '')
+    },
+    syncDetectTargetSource(plate, stored) {
+      if (!plate) return
+      const text = stored || ''
+      plate.detect_target = text
+      if (plate.file_id != null) {
+        const elisa = (this.elisaReads || []).find((item) => item.file_id === plate.file_id)
+        if (elisa) elisa.detect_target = text
+        const heat = (this.facsReads || []).find((item) => item.file_id === plate.file_id)
+        if (heat) heat.detect_target = text
+      }
+      if (plate._fromFile || plate._heatmap) return
+      const found = (this.elisa || []).find((item) => item === plate || (plate.id && item.id === plate.id))
+      if (found) found.detect_target = text
+    },
+    storedDetectTarget(plate) {
+      if (!plate) return ''
+      const key = this.detectTargetKey(plate)
+      if (Object.prototype.hasOwnProperty.call(this.detectTargetDrafts, key)) {
+        return String(this.detectTargetDrafts[key] ?? '').trim()
+      }
+      return String(plate.detect_target || '').trim()
+    },
+    async commitDetectTarget() {
+      const plate = this.currentDetectTargetPlate
+      if (!plate || String(plate.original_name || '').includes('对照板')) return
+      const key = this.detectTargetKey(plate)
+      if (!Object.prototype.hasOwnProperty.call(this.detectTargetDrafts, key)) return
+      const stored = String(this.detectTargetDrafts[key] ?? '').trim()
+      const previous = String(plate.detect_target || '').trim()
+      delete this.detectTargetDrafts[key]
+      this.syncDetectTargetSource(plate, stored)
+      if (!this.embedded || !this.canEdit || stored === previous) return
+      const ref = this.plateRef(plate)
+      if (!ref?.id || (ref.kind !== 'product' && ref.kind !== 'elisa')) return
+      const seq = this.openSeq
+      const orderId = this.row?.id
+      if (!orderId) return
+      const task = this.enqueueProductWrite(() => this.persistDetectTarget(plate, ref, stored, previous, seq, orderId))
+      this.detectTargetSaving = task
+      try {
+        await task
+      } finally {
+        if (this.detectTargetSaving === task) this.detectTargetSaving = null
+      }
+    },
+    async finishDetectTargetSave() {
+      const task = this.detectTargetSaving
+      if (!task) return
+      try {
+        await task
+      } catch {
+        // 失焦保存自己已经提示过。
+      }
+    },
+    async finishProductWrites() {
+      await this.finishWellTotalSave()
+      await this.commitDetectTarget()
+      await this.finishDetectTargetSave()
+      const tail = this.productWriteTail
+      if (!tail) return
+      try {
+        await tail
+      } catch {
+        // 排队写入自己已经提示过。
+      }
+    },
+    async persistDetectTarget(plate, ref, stored, previous, seq, orderId) {
+      try {
+        const result = await saveDetectionDetectTarget({
+          id: ref.id,
+          kind: ref.kind,
+          detect_target: stored || null,
+          content_version: this.contentVersion || undefined,
+        })
+        if (!this.active || seq !== this.openSeq || this.row?.id !== orderId) return
+        this.noteVersion(result)
+        if (String(plate.detect_target || '').trim() !== stored) return
+        const saved = ref.kind === 'product'
+          ? this.productFileDetectTarget(result, ref.id)
+          : (result?.elisa || []).find((item) => item.id === ref.id)?.detect_target
+        this.syncDetectTargetSource(plate, String(saved || '').trim())
+      } catch (error) {
+        if (this.active && seq === this.openSeq && this.row?.id === orderId && String(plate.detect_target || '').trim() === stored) {
+          if (!this.isConflict(error)) this.syncDetectTargetSource(plate, previous)
+          await this.noteSaveError(error, '检测靶标没有保存')
+        }
+      }
+    },
+    productFileDetectTarget(result, fileId) {
+      const heat = (result?.facs_reads || []).find((item) => item.file_id === fileId)
+      if (heat && Object.prototype.hasOwnProperty.call(heat, 'detect_target')) return heat.detect_target
+      return (result?.elisa_reads || []).find((item) => item.file_id === fileId)?.detect_target
+    },
     async persistDetectionWellTotal(plate, ref, stored, previous, seq, orderId) {
       try {
         const result = await saveDetectionWellTotal({
@@ -1083,8 +1238,8 @@ export default {
           content_version: this.contentVersion || undefined,
         })
         if (!this.active || seq !== this.openSeq || this.row?.id !== orderId) return
-        if (storedWellTotal(plate.well_total) !== stored) return
         this.noteVersion(result)
+        if (storedWellTotal(plate.well_total) !== stored) return
         const saved = ref.kind === 'product'
           ? this.productFileWellTotal(result, ref.id)
           : (result?.elisa || []).find((item) => item.id === ref.id)?.well_total
@@ -1157,9 +1312,11 @@ export default {
         return
       }
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.orderFileUploading) return
+      await this.finishProductWrites()
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.orderFileUploading) return
       this.orderFileUploading = true
       try {
-        const saved = await deleteDetectionFile(file.id)
+        const saved = await this.enqueueProductWrite(() => deleteDetectionFile(file.id))
         if (this.active && seq === this.openSeq && saved?.id === orderId && this.row?.id === orderId) {
           this.$emit('order-change', saved)
         }
@@ -1209,7 +1366,9 @@ export default {
       this.orderFileUploading = true
       const run = this._fileUploadChain.then(async () => {
         if (!this.active || seq !== this.openSeq || this.row?.id !== orderId || !this.canEdit || !this.editing) return
-        const saved = await uploadDetectionFile(orderId, options.file, 'product')
+        await this.finishProductWrites()
+        if (!this.active || seq !== this.openSeq || this.row?.id !== orderId || !this.canEdit || !this.editing) return
+        const saved = await this.enqueueProductWrite(() => uploadDetectionFile(orderId, options.file, 'product'))
         if (this.active && seq === this.openSeq && saved?.id === orderId && this.row?.id === orderId) {
           this.$emit('order-change', saved)
         }
@@ -1328,6 +1487,7 @@ export default {
       this.facsFiles = data?.facs_files || []
       this.facsBoardOverrides = data?.facs_positive_overrides || null
       this.detectionWellTotals = {}
+      this.detectTargetDrafts = {}
       this.syncActivePlate()
       this.savedSnapshot = this.serializeState()
       this.noteVersion(data)
@@ -1372,14 +1532,16 @@ export default {
       const file = (this.facsDetectionReads || [])[tab.index]
       if (file) this.selectFacs(file)
     },
-    selectResultTab(tab) {
+    async selectResultTab(tab) {
       if (!tab?.key) return
+      await this.finishProductWrites()
       this.assayView = tab.kind
       this.activeResultKey = tab.key
       this.applyResultPlate(tab)
     },
-    setAssayView(kind) {
+    async setAssayView(kind) {
       if (kind !== 'elisa' && kind !== 'facs') return
+      await this.finishProductWrites()
       this.assayView = kind
       this.activeResultKey = ''
     },
@@ -1393,6 +1555,7 @@ export default {
         has_file: Boolean(serverPlate.has_file),
         positive_overrides: serverPlate.positive_overrides ?? null,
         well_total: storedWellTotal(serverPlate.well_total),
+        detect_target: serverPlate.detect_target || plate.detect_target || '',
         _sheet: undefined,
         _parseError: parseError,
       })
@@ -1412,6 +1575,7 @@ export default {
       this.activePlate = ''
       this.activeResultKey = ''
       this.detectionWellTotals = {}
+      this.detectTargetDrafts = {}
       this.savedSnapshot = this.serializeState()
       this.contentVersion = ''
     },
@@ -1502,7 +1666,10 @@ export default {
             immune_stage: plate.immune_stage,
             dilutions: plate.dilutions,
           }
-          if (!String(plate.original_name || '').includes('对照板')) body.well_total = this.storedWellFor(plate)
+          if (!String(plate.original_name || '').includes('对照板')) {
+            body.well_total = this.storedWellFor(plate)
+            body.detect_target = this.storedDetectTarget(plate) || null
+          }
           return body
         }),
       }
@@ -1513,7 +1680,7 @@ export default {
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading || this.orderFileUploading) return null
       const orderId = this.row?.id
       const seq = this.openSeq
-      await this.finishWellTotalSave()
+      await this.finishProductWrites()
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.loading || this.loadFailed || this.saving || this.uploading || this.orderFileUploading) return null
       this.saving = true
       try {
@@ -1538,7 +1705,9 @@ export default {
       if (!this.editing || this.loading || this.saving) return
       this.controls.push(blankControl())
     },
-    addPlate() {
+    async addPlate() {
+      if (!this.editing || this.loading || this.saving || this.uploading) return
+      await this.finishProductWrites()
       if (!this.editing || this.loading || this.saving || this.uploading) return
       this.localKey += 1
       const plate = {
@@ -1550,6 +1719,7 @@ export default {
         absorbance: null,
         original_name: '',
         has_file: false,
+        detect_target: '',
         _parseError: '',
       }
       this.elisa.push(plate)
@@ -1572,7 +1742,7 @@ export default {
         return
       }
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
-      await this.finishWellTotalSave()
+      await this.finishProductWrites()
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       const next = this.elisa.filter((_, itemIndex) => itemIndex !== index)
       this.saving = true
@@ -1609,6 +1779,8 @@ export default {
       this.uploading = key
       try {
         if (!plate.id) {
+          await this.finishProductWrites()
+          if (seq !== this.openSeq || this.row?.id !== orderId) return
           this.saving = true
           try {
             const saved = await saveDetectionProduct(this.payload(orderId))
@@ -1621,7 +1793,7 @@ export default {
         }
         if (!plate?.id) throw new Error('板还没保存')
         const plateId = plate.id
-        await this.finishWellTotalSave()
+        await this.finishProductWrites()
         if (seq !== this.openSeq || this.row?.id !== orderId) return
         const result = await uploadDetectionElisa(plateId, options.file, this.contentVersion)
         if (seq !== this.openSeq || this.row?.id !== orderId) return
@@ -1649,7 +1821,7 @@ export default {
         return
       }
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
-      await this.finishWellTotalSave()
+      await this.finishProductWrites()
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.saving = true
       try {
@@ -2094,19 +2266,19 @@ export default {
       this.writeOverrides(drag.ref, next)
       const seq = this.openSeq
       const orderId = this.row.id
-      await this.finishWellTotalSave()
+      await this.finishProductWrites()
       if (!this.active || seq !== this.openSeq || this.row?.id !== orderId) {
         this.writeOverrides(drag.ref, previous)
         return
       }
       this.wellSaving = true
       try {
-        const result = await saveDetectionWellOverrides({
+        const result = await this.enqueueProductWrite(() => saveDetectionWellOverrides({
           id: drag.ref.id,
           kind: drag.ref.kind,
           wells: next,
           content_version: this.contentVersion || undefined,
-        })
+        }))
         if (!this.active || seq !== this.openSeq || this.row?.id !== orderId) return
         this.noteVersion(result)
         this.facsBoardOverrides = result?.facs_positive_overrides || null
@@ -2151,7 +2323,7 @@ export default {
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row?.id
       const seq = this.openSeq
-      await this.finishWellTotalSave()
+      await this.finishProductWrites()
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.uploading = 'facs'
       try {
@@ -2232,7 +2404,7 @@ export default {
         return
       }
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
-      await this.finishWellTotalSave()
+      await this.finishProductWrites()
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.saving = true
       try {
@@ -3066,6 +3238,36 @@ p.product-hint {
   color: var(--el-text-color-primary);
   font-size: 14px;
   font-weight: 650;
+}
+
+.detect-info-title {
+  margin-bottom: 10px;
+}
+
+.detect-target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  min-width: 0;
+}
+
+.detect-target-label {
+  flex: none;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.detect-target-row :deep(.el-input) {
+  flex: 1;
+  min-width: 0;
+}
+
+.detect-target-text {
+  flex: 1;
+  min-width: 0;
 }
 
 .product-card-sub {

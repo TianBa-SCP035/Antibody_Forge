@@ -122,6 +122,7 @@ class ProductElisa(BaseModel):
     immune_stage: str | None = None
     dilutions: list[str] | None = None
     well_total: int | None = None
+    detect_target: str | None = None
 
 
 class WellOverrideRequest(BaseModel):
@@ -137,6 +138,14 @@ class WellTotalRequest(BaseModel):
     id: int = Field(gt=0)
     kind: Literal["product", "elisa"]
     well_total: int | None = None
+    content_version: str | None = None
+
+
+class DetectTargetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int = Field(gt=0)
+    kind: Literal["product", "elisa"]
+    detect_target: str | None = None
     content_version: str | None = None
 
 
@@ -347,6 +356,8 @@ def save_product(
     for raw, item in zip(data.elisa, payload["elisa"]):
         if "well_total" not in raw.model_fields_set:
             item.pop("well_total", None)
+        if "detect_target" not in raw.model_fields_set:
+            item.pop("detect_target", None)
     return success(product.save_product(db, data.id, payload))
 
 
@@ -371,6 +382,18 @@ def save_well_total(
     service.require_screen_operator(context)
     return success(product.save_well_total(
         db, data.id, data.kind, data.well_total, data.content_version,
+    ))
+
+
+@router.post("/product/detect-target", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, audit="保存检测靶标手填")])
+def save_detect_target(
+    data: DetectTargetRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    service.require_screen_operator(context)
+    return success(product.save_detect_target(
+        db, data.id, data.kind, data.detect_target, data.content_version,
     ))
 
 

@@ -1305,6 +1305,7 @@ class DetectionSynthesisTests(DbTestCase):
                 "file_id": item.get("file_id"),
                 "wells": item.get("positive_overrides"),
                 **({"well_total": item.get("well_total")} if "well_total" in item else {}),
+            **({"detect_target": item.get("detect_target")} if "detect_target" in item else {}),
             }
             for item in [*(opened.get("elisa_reads") or []), *(opened.get("facs_reads") or [])]
         ]
@@ -1910,6 +1911,12 @@ class DetectionSynthesisTests(DbTestCase):
                 edit,
             )
         with self.assertRaises(ForbiddenError):
+            routes.save_detect_target(
+                routes.DetectTargetRequest(id=made.id, kind="elisa", detect_target="HER3"),
+                self.db,
+                edit,
+            )
+        with self.assertRaises(ForbiddenError):
             routes._require_file_write(edit, product=True)
         routes._require_file_write(named, product=True)
         with self.assertRaises(HTTPException):
@@ -2310,7 +2317,7 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertNotIn("discovery.page.workbench", _requirement("/save").codes)
         for path in (
             "/files/upload", "/files/delete", "/product/save",
-            "/product/well-overrides", "/product/well-total",
+            "/product/well-overrides", "/product/well-total", "/product/detect-target",
             "/product/elisa/upload", "/product/elisa/clear",
             "/product/facs/upload", "/product/facs/delete",
         ):
@@ -2659,6 +2666,104 @@ class DetectionSynthesisTests(DbTestCase):
                     next(item for item in restored["facs_reads"] if item["file_id"] == heat["file_id"])["well_total"],
                     48,
                 )
+
+    def test_detection_detect_target_saves_per_plate(self):
+        header = "," + ",".join(str(column) for column in range(1, 13))
+        heat_csv = (
+            "统计项,%Parent\n"
+            f"{header}\n"
+            "A,16,0,0,0,0,0,0,0,0,0,0,0\n"
+        ).encode()
+        control_csv = (
+            "统计项,%Parent\n"
+            f"{header}\n"
+            "A,1,0,0,0,0,0,0,0,0,0,0,0\n"
+        ).encode()
+        elisa_csv = ("波长：450 nm\n" + header + "\nA,0.2,0.3,0,0,0,0,0,0,0,0,0,0\n").encode()
+        self._pcr()
+        order = self._one()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(self.db, order.id, "IFNA-H-对照板.csv", elisa_csv, placement="product")
+                detection.add_archive(self.db, order.id, "吸光度.csv", elisa_csv, placement="product")
+                detection.add_archive(self.db, order.id, "热图_对照板.csv", control_csv, placement="product")
+                detection.add_archive(self.db, order.id, "热图_BC.csv", heat_csv, placement="product")
+                opened = product.get_product(self.db, order.id)
+                sample = next(item for item in opened["elisa_reads"] if item["original_name"] == "吸光度.csv")
+                control = next(item for item in opened["elisa_reads"] if "对照板" in item["original_name"])
+                heat = next(item for item in opened["facs_reads"] if item["original_name"] == "热图_BC.csv")
+                facs_control = next(item for item in opened["facs_reads"] if "对照板" in item["original_name"])
+                self.assertEqual(sample["detect_target"], "")
+                self.assertEqual(control["detect_target"], "")
+                self.assertEqual(heat["detect_target"], "")
+                saved = product.save_detect_target(
+                    self.db, sample["file_id"], "product", "  HER3  ", opened["content_version"],
+                )
+                self.assertEqual(
+                    next(item for item in saved["elisa_reads"] if item["file_id"] == sample["file_id"])["detect_target"],
+                    "HER3",
+                )
+                self.assertEqual(self.db.get(MolecularDetectionFile, sample["file_id"]).detect_target, "HER3")
+                self.assertIsNone(self.db.get(MolecularDetectionFile, control["file_id"]).detect_target)
+                heat_saved = product.save_detect_target(
+                    self.db, heat["file_id"], "product", "TFR1", saved["content_version"],
+                )
+                self.assertEqual(
+                    next(item for item in heat_saved["facs_reads"] if item["file_id"] == heat["file_id"])["detect_target"],
+                    "TFR1",
+                )
+                self.assertEqual(
+                    next(item for item in heat_saved["elisa_reads"] if item["file_id"] == sample["file_id"])["detect_target"],
+                    "HER3",
+                )
+                self.assertEqual(self.db.get(MolecularDetectionFile, heat["file_id"]).detect_target, "TFR1")
+                with self.assertRaisesRegex(ValueError, "对照板检测靶标不改"):
+                    product.save_detect_target(
+                        self.db, control["file_id"], "product", "不该写", heat_saved["content_version"],
+                    )
+                with self.assertRaisesRegex(ValueError, "对照板检测靶标不改"):
+                    product.save_detect_target(
+                        self.db, facs_control["file_id"], "product", "不该写", heat_saved["content_version"],
+                    )
+                with self.assertRaisesRegex(ValueError, "检测靶标格式不对"):
+                    product.save_detect_target(
+                        self.db, heat["file_id"], "facs", "不该写", heat_saved["content_version"],
+                    )
+                cleared = product.save_detect_target(
+                    self.db, sample["file_id"], "product", "   ", heat_saved["content_version"],
+                )
+                self.assertEqual(
+                    next(item for item in cleared["elisa_reads"] if item["file_id"] == sample["file_id"])["detect_target"],
+                    "",
+                )
+                self.assertIsNone(self.db.get(MolecularDetectionFile, sample["file_id"]).detect_target)
+                plate = product.save_product(self.db, order.id, {
+                    "content_version": cleared["content_version"],
+                    "elisa": [{"qr_code": "手填", "detect_target": "CD71"}],
+                })
+                plate_id = plate["elisa"][0]["id"]
+                self.assertEqual(plate["elisa"][0]["detect_target"], "CD71")
+                untouched = routes.save_product(
+                    routes.ProductSaveRequest(
+                        id=order.id,
+                        content_version=plate["content_version"],
+                        elisa=[{"id": plate_id, "qr_code": "仍在"}],
+                    ),
+                    self.db,
+                    _user({"molecular.page.detection_synthesis"}, job_no="BJ1275"),
+                )
+                self.assertEqual(untouched["data"]["elisa"][0]["detect_target"], "CD71")
+                again = product.save_detect_target(
+                    self.db, plate_id, "elisa", "BCMA", untouched["data"]["content_version"],
+                )
+                self.assertEqual(next(item for item in again["elisa"] if item["id"] == plate_id)["detect_target"], "BCMA")
+                uploaded = product.upload_elisa(self.db, plate_id, "吸光度.xlsx", self._nc_sample_xlsx())
+                self.assertEqual(uploaded["plate"]["detect_target"], "BCMA")
+                self.assertEqual(self.db.get(MolecularDetectionElisa, plate_id).detect_target, "BCMA")
+                with self.assertRaisesRegex(ValueError, "检测靶标不能超过500个字"):
+                    product.save_detect_target(
+                        self.db, plate_id, "elisa", "甲" * 501, uploaded["content_version"],
+                    )
 
     def _child_count(self, model, order_id):
         return int(self.db.scalar(

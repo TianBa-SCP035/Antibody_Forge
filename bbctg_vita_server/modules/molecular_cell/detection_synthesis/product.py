@@ -45,6 +45,7 @@ MISSING_PRODUCT_FILE = "测序文件不存在"
 MISSING_FACS = "FACS结果不存在"
 _WELL = re.compile(r"^([A-H])([1-9]|1[0-2])$")
 _WELL_TOTAL_MAX = 2_147_483_647
+_DETECT_TARGET_MAX = 500
 MAX_TARGETS = 40
 MAX_CONTROLS = 40
 MAX_PLATES = 20
@@ -384,6 +385,7 @@ def _plate_out(db: Session, row: _Elisa) -> dict[str, Any]:
         "has_file": bool(row.storage_path),
         "positive_overrides": _stored_overrides(row.positive_overrides),
         "well_total": _stored_well_total(row.well_total),
+        "detect_target": _blank(row.detect_target),
     }
 
 
@@ -429,6 +431,7 @@ def _version_body(detail: dict[str, Any], plates: list[_Elisa]) -> dict[str, Any
             "file_id": item.get("file_id"),
             "wells": item.get("positive_overrides"),
             **({"well_total": item.get("well_total")} if "well_total" in item else {}),
+            **({"detect_target": item.get("detect_target")} if "detect_target" in item else {}),
         }
         for item in [*(detail.get("elisa_reads") or []), *(detail.get("facs_reads") or [])]
     ]
@@ -506,6 +509,7 @@ def _product_sheets(db: Session, order, *, lock: bool = False) -> tuple[list[dic
             "created_at": row.created_at.strftime("%Y-%m-%d %H:%M:%S") if row.created_at else "",
             "positive_overrides": _stored_overrides(row.positive_overrides),
             "well_total": _stored_well_total(row.well_total),
+            "detect_target": _blank(row.detect_target),
         }
         plain = _file_plain(db, row.storage_path, name)
         if plain and is_facs_table(plain, name):
@@ -615,6 +619,8 @@ def save_product(db: Session, order_id: int, data: dict[str, Any]) -> dict[str, 
         plate.dilutions = _dilutions(item.get("dilutions"), use_default=plate_id is None)
         if "well_total" in item and not _is_control_plate(plate.original_name):
             plate.well_total = _stored_well_total(item.get("well_total"))
+        if "detect_target" in item and not _is_control_plate(plate.original_name):
+            plate.detect_target = _text(item.get("detect_target"), _DETECT_TARGET_MAX, "检测靶标")
     for plate in existing.values():
         if plate.id not in seen:
             if plate.storage_path:
@@ -920,3 +926,42 @@ def save_well_total(
         plate.well_total = stored
         return _commit_detail(db, order.id)
     raise ValueError("总孔数格式不对")
+
+
+def save_detect_target(
+    db: Session,
+    record_id: int,
+    kind: str,
+    value: Any,
+    content_version: str | None = None,
+) -> dict[str, Any]:
+    """记下这块检测板的检测靶标手填。对照板不写，旧的 FACS 附件不写。"""
+    stored = _text(value, _DETECT_TARGET_MAX, "检测靶标")
+    if kind == "product":
+        order_id = db.scalar(select(_File.order_id).where(_File.id == record_id))
+        if order_id is None:
+            raise NotFoundError(MISSING_PRODUCT_FILE)
+        order = load_order(db, order_id, lock=True)
+        _reject_stale(db, order.id, content_version)
+        record = db.get(_File, record_id, with_for_update=True, populate_existing=True)
+        if record is None:
+            raise NotFoundError(MISSING_PRODUCT_FILE)
+        if _is_control_plate(record.original_name):
+            raise ValueError("对照板检测靶标不改")
+        name = record.original_name or ""
+        if (
+            not is_product_upload(order.detection_order_id, record.storage_path, name)
+            or record.file_kind == "result_xlsx"
+            or Path(name).suffix.lower() not in ELISA_SUFFIXES
+        ):
+            raise ValueError("检测靶标格式不对")
+        record.detect_target = stored
+        return _commit_detail(db, order.id)
+    if kind == "elisa":
+        order = _lock_attachment_order(db, _Elisa, record_id, content_version)
+        plate = _load_plate(db, record_id, lock=True)
+        if _is_control_plate(plate.original_name):
+            raise ValueError("对照板检测靶标不改")
+        plate.detect_target = stored
+        return _commit_detail(db, order.id)
+    raise ValueError("检测靶标格式不对")

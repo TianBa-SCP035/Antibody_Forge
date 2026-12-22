@@ -1110,7 +1110,7 @@ test('嵌入 FACS 板下有结论横表，阳性跟热图掩码和手改走', ()
   ])
 })
 
-test('嵌入产物结果按检测板出卡片页签，对照板不占页签', () => {
+test('嵌入产物结果按检测板出卡片页签，对照板不占页签', async () => {
   const template = product.template.content
   const style = product.styles.map((item) => item.content).join('\n')
   assert.match(style, /stroke:\s*#6D28D9/)
@@ -1138,7 +1138,7 @@ test('嵌入产物结果按检测板出卡片页签，对照板不占页签', ()
   assert.equal(facsOnly.assayView, 'facs')
   assert.equal(facsOnly.activeFacsDetection.file_id, 49)
   assert.equal(facsOnly.facsPanels[0].heat.file_id, 404)
-  facsOnly.selectResultTab(facsOnly.embeddedResultTabs[1])
+  await facsOnly.selectResultTab(facsOnly.embeddedResultTabs[1])
   assert.equal(facsOnly.activeFacsDetection.file_id, 50)
   assert.equal(facsOnly.facsPanels[0].heat.file_id, 404)
   assert.equal(facsOnly.facsPanels[1].heat.file_id, 50)
@@ -1158,11 +1158,11 @@ test('嵌入产物结果按检测板出卡片页签，对照板不占页签', ()
   assert.equal(labelCodes(elisa).map((row) => row.join('.')).join('|'), [1, 2].map((n) => plateCodes('ELISA', n)).concat([plateCodes('FACS', 1)]).map((row) => row.join('.')).join('|'))
   assert.equal(elisa.activeDetection.original_name, 'IFNA-H-BC-6.xlsx')
   assert.equal(elisa.controlPlate.original_name, 'IFNA-H-对照板.xlsx')
-  elisa.selectResultTab(elisa.embeddedResultTabs[1])
+  await elisa.selectResultTab(elisa.embeddedResultTabs[1])
   assert.equal(elisa.assayView, 'elisa')
   assert.equal(elisa.activeDetection.original_name, 'IFNA-H-BC-7.xlsx')
   assert.equal(elisa.controlPlate.original_name, 'IFNA-H-对照板.xlsx')
-  elisa.selectResultTab(elisa.embeddedResultTabs[2])
+  await elisa.selectResultTab(elisa.embeddedResultTabs[2])
   assert.equal(elisa.assayView, 'facs')
   assert.equal(elisa.facsPanels[0].heat.file_id, 8)
   assert.equal(elisa.facsPanels[1].heat.file_id, 9)
@@ -1280,6 +1280,306 @@ test('嵌入 FACS 检测板右上角能改总孔数，对照板仍是 96 孔，E
   assert.equal(vm.facsReads.find((item) => item.file_id === 50).well_total, null)
 })
 
+test('嵌入检测信息去掉副标题，检测靶标跟当前检测板走', async () => {
+  const template = product.template.content
+  assert.doesNotMatch(template, /产物检测靶标与阳性对照/)
+  assert.match(template, /class="detect-target-row"/)
+  assert.match(template, /检测靶标/)
+  const info = template.split('检测信息')[1].split('产物结果')[0]
+  assert.match(info, /阳性对照/)
+  assert.match(info, /detect-target-row/)
+  assert.ok(info.indexOf('阳性对照') < info.indexOf('detect-target-row'))
+  assert.match(template, /<h3>产物检测靶标<\/h3>/)
+  const originalTargets = template.split('<h3>产物检测靶标</h3>')[1].split('阳性对照')[0]
+  assert.doesNotMatch(originalTargets, /detect-target-row/)
+
+  const calls = []
+  const page = optionsOf(product, {
+    platePairKey,
+    async saveDetectionDetectTarget(body) {
+      calls.push(body)
+      const item = {
+        file_id: body.id,
+        detect_target: body.detect_target || '',
+        original_name: body.id === 50 ? '热图_BC.csv' : '吸光度.csv',
+      }
+      return {
+        content_version: 'v2',
+        elisa_reads: body.id === 2 ? [item] : [],
+        facs_reads: body.id === 50 ? [item] : [],
+        elisa: body.kind === 'elisa' ? [{ id: body.id, detect_target: body.detect_target || '' }] : [],
+      }
+    },
+  })
+  const vm = {
+    ...page.data(),
+    ...page.methods,
+    embedded: true,
+    modelValue: true,
+    row: { id: 46, files: [] },
+    canEdit: true,
+  }
+  for (const [key, get] of Object.entries(page.computed || {})) {
+    Object.defineProperty(vm, key, { get, configurable: true })
+  }
+  const matrix = numberMatrix()
+  vm.elisaReads = [
+    { file_id: 1, original_name: 'IFNA-H-对照板.xlsx', absorbance: { matrix }, detect_target: '' },
+    { file_id: 2, original_name: 'IFNA-H-BC-6.xlsx', absorbance: { matrix }, detect_target: 'HER3' },
+    { file_id: 3, original_name: 'IFNA-H-BC-7.xlsx', absorbance: { matrix }, detect_target: '' },
+  ]
+  vm.facsReads = [
+    { file_id: 8, original_name: '热图_对照板.csv', matrix, detect_target: '' },
+    { file_id: 50, original_name: '热图_BC.csv', matrix, detect_target: 'TFR1' },
+  ]
+  vm.elisa = []
+  vm.editing = true
+  vm.syncAssayView()
+  assert.equal(vm.detectTargetText, 'HER3')
+  assert.equal(vm.canFillDetectTarget, true)
+  await vm.selectResultTab(vm.embeddedResultTabs[1])
+  assert.equal(vm.detectTargetText, '')
+  await vm.selectResultTab(vm.embeddedResultTabs[2])
+  assert.equal(vm.assayView, 'facs')
+  assert.equal(vm.detectTargetText, 'TFR1')
+  vm.setDetectTarget('BCMA')
+  await vm.commitDetectTarget()
+  assert.equal(calls.at(-1).kind, 'product')
+  assert.equal(calls.at(-1).id, 50)
+  assert.equal(calls.at(-1).detect_target, 'BCMA')
+  assert.equal(vm.facsReads.find((item) => item.file_id === 50).detect_target, 'BCMA')
+  assert.equal(vm.elisaReads.find((item) => item.file_id === 2).detect_target, 'HER3')
+
+  await vm.selectResultTab(vm.embeddedResultTabs[0])
+  vm.setDetectTarget('  CD71  ')
+  await vm.commitDetectTarget()
+  assert.equal(calls.at(-1).id, 2)
+  assert.equal(calls.at(-1).detect_target, 'CD71')
+  assert.equal(vm.elisaReads.find((item) => item.file_id === 2).detect_target, 'CD71')
+
+  let release
+  const delayed = []
+  const racing = optionsOf(product, {
+    platePairKey,
+    saveDetectionDetectTarget(body) {
+      delayed.push(body)
+      return new Promise((resolve) => {
+        release = () => resolve({
+          content_version: delayed.length === 1 ? 'v2' : 'v3',
+          elisa_reads: body.id === 2 ? [{ file_id: 2, detect_target: body.detect_target || '', original_name: 'IFNA-H-BC-6.xlsx' }] : [],
+          facs_reads: body.id === 50 ? [{ file_id: 50, detect_target: body.detect_target || '', original_name: '热图_BC.csv' }] : [],
+          elisa: [],
+        })
+      })
+    },
+  })
+  const raceVm = {
+    ...racing.data(),
+    ...racing.methods,
+    embedded: true,
+    modelValue: true,
+    row: { id: 46, files: [] },
+    canEdit: true,
+    contentVersion: 'v1',
+  }
+  for (const [key, get] of Object.entries(racing.computed || {})) {
+    Object.defineProperty(raceVm, key, { get, configurable: true })
+  }
+  raceVm.elisaReads = [
+    { file_id: 1, original_name: 'IFNA-H-对照板.xlsx', absorbance: { matrix }, detect_target: '' },
+    { file_id: 2, original_name: 'IFNA-H-BC-6.xlsx', absorbance: { matrix }, detect_target: 'HER3' },
+  ]
+  raceVm.facsReads = [
+    { file_id: 8, original_name: '热图_对照板.csv', matrix, detect_target: '' },
+    { file_id: 50, original_name: '热图_BC.csv', matrix, detect_target: 'TFR1' },
+  ]
+  raceVm.elisa = []
+  raceVm.editing = true
+  raceVm.syncAssayView()
+  raceVm.setDetectTarget('CD71')
+  const firstSave = raceVm.commitDetectTarget()
+  await Promise.resolve()
+  const switched = raceVm.selectResultTab(raceVm.embeddedResultTabs[1])
+  await Promise.resolve()
+  assert.equal(raceVm.detectTargetText, 'CD71')
+  assert.equal(delayed.length, 1)
+  assert.equal(delayed[0].content_version, 'v1')
+  release()
+  await firstSave
+  await switched
+  assert.equal(raceVm.assayView, 'facs')
+  assert.equal(raceVm.detectTargetText, 'TFR1')
+  raceVm.setDetectTarget('BCMA')
+  const secondSave = raceVm.commitDetectTarget()
+  await Promise.resolve()
+  assert.equal(delayed.length, 2)
+  assert.equal(delayed[1].id, 50)
+  assert.equal(delayed[1].content_version, 'v2')
+  release()
+  await secondSave
+  assert.equal(raceVm.contentVersion, 'v3')
+
+  let releaseWell
+  const queued = []
+  const serial = optionsOf(product, {
+    platePairKey,
+    saveDetectionWellTotal(body) {
+      queued.push({ type: 'well', ...body })
+      return new Promise((resolve) => {
+        releaseWell = () => resolve({
+          content_version: 'v2',
+          elisa_reads: [{ file_id: 2, well_total: body.well_total, detect_target: 'HER3', original_name: 'IFNA-H-BC-6.xlsx' }],
+          facs_reads: [],
+          elisa: [],
+        })
+      })
+    },
+    async saveDetectionDetectTarget(body) {
+      queued.push({ type: 'target', ...body })
+      return {
+        content_version: 'v3',
+        elisa_reads: [{ file_id: 2, well_total: 48, detect_target: body.detect_target || '', original_name: 'IFNA-H-BC-6.xlsx' }],
+        facs_reads: [],
+        elisa: [],
+      }
+    },
+  })
+  const serialVm = {
+    ...serial.data(),
+    ...serial.methods,
+    embedded: true,
+    modelValue: true,
+    row: { id: 46, files: [] },
+    canEdit: true,
+    contentVersion: 'v1',
+  }
+  for (const [key, get] of Object.entries(serial.computed || {})) {
+    Object.defineProperty(serialVm, key, { get, configurable: true })
+  }
+  serialVm.elisaReads = [
+    { file_id: 1, original_name: 'IFNA-H-对照板.xlsx', absorbance: { matrix }, well_total: null, detect_target: '' },
+    { file_id: 2, original_name: 'IFNA-H-BC-6.xlsx', absorbance: { matrix }, well_total: 32, detect_target: 'HER3' },
+  ]
+  serialVm.facsReads = []
+  serialVm.elisa = []
+  serialVm.editing = true
+  serialVm.syncAssayView()
+  const wellPlate = {
+    _fromFile: true,
+    file_id: 2,
+    id: 'file-2',
+    original_name: 'IFNA-H-BC-6.xlsx',
+    well_total: 32,
+    detect_target: 'HER3',
+  }
+  serialVm.setDetectionWellTotal(wellPlate, 0, '48')
+  const wellSave = serialVm.commitDetectionWellTotal(wellPlate, 0)
+  await Promise.resolve()
+  serialVm.setDetectTarget('CD71')
+  const targetSave = serialVm.commitDetectTarget()
+  await Promise.resolve()
+  assert.equal(queued.length, 1)
+  assert.equal(queued[0].type, 'well')
+  assert.equal(queued[0].content_version, 'v1')
+  releaseWell()
+  await wellSave
+  await targetSave
+  assert.equal(queued.length, 2)
+  assert.equal(queued[1].type, 'target')
+  assert.equal(queued[1].detect_target, 'CD71')
+  assert.equal(queued[1].content_version, 'v2')
+  assert.equal(serialVm.contentVersion, 'v3')
+
+  let releaseFirst
+  const consecutive = []
+  const handwritten = optionsOf(product, {
+    platePairKey,
+    saveDetectionDetectTarget(body) {
+      consecutive.push(body)
+      return new Promise((resolve) => {
+        const version = consecutive.length === 1 ? 'v2' : 'v3'
+        const finish = () => resolve({
+          content_version: version,
+          elisa_reads: [],
+          facs_reads: [],
+          elisa: [{ id: body.id, detect_target: body.detect_target || '' }],
+        })
+        if (consecutive.length === 1) releaseFirst = finish
+        else finish()
+      })
+    },
+  })
+  const handVm = {
+    ...handwritten.data(),
+    ...handwritten.methods,
+    embedded: true,
+    modelValue: true,
+    row: { id: 46, files: [] },
+    canEdit: true,
+    contentVersion: 'v1',
+  }
+  for (const [key, get] of Object.entries(handwritten.computed || {})) {
+    Object.defineProperty(handVm, key, { get, configurable: true })
+  }
+  const handPlate = { id: 9, original_name: '', detect_target: '', qr_code: '手填' }
+  handVm.elisa = [handPlate]
+  handVm.elisaReads = []
+  handVm.facsReads = []
+  handVm.editing = true
+  handVm.assayView = 'elisa'
+  handVm.activePlate = handVm.plateKey(handPlate, 0)
+  handVm.syncAssayView()
+  handVm.setDetectTarget('HER3')
+  const firstHand = handVm.commitDetectTarget()
+  await Promise.resolve()
+  handVm.setDetectTarget('TFR1')
+  const secondHand = handVm.commitDetectTarget()
+  await Promise.resolve()
+  assert.equal(consecutive.length, 1)
+  assert.equal(consecutive[0].content_version, 'v1')
+  releaseFirst()
+  await firstHand
+  await secondHand
+  assert.equal(consecutive.length, 2)
+  assert.equal(consecutive[1].detect_target, 'TFR1')
+  assert.equal(consecutive[1].content_version, 'v2')
+  assert.equal(handVm.contentVersion, 'v3')
+  assert.equal(handPlate.detect_target, 'TFR1')
+
+  const empty = {
+    ...page.data(),
+    ...page.methods,
+    embedded: true,
+    modelValue: true,
+    row: { id: 46, files: [] },
+    canEdit: true,
+  }
+  for (const [key, get] of Object.entries(page.computed || {})) {
+    Object.defineProperty(empty, key, { get, configurable: true })
+  }
+  empty.elisaReads = [{ file_id: 1, original_name: 'IFNA-H-对照板.xlsx', absorbance: { matrix }, detect_target: '' }]
+  empty.facsReads = []
+  empty.elisa = []
+  empty.editing = true
+  empty.syncAssayView()
+  assert.equal(empty.embeddedResultTabs.length, 0)
+  assert.equal(empty.canFillDetectTarget, false)
+  assert.equal(empty.detectTargetText, '')
+  empty.setDetectTarget('不该写')
+  await empty.commitDetectTarget()
+  assert.equal(calls.filter((item) => item.detect_target === '不该写').length, 0)
+
+  const readonly = productVm({ canEdit: false })
+  readonly.elisaReads = [
+    { file_id: 2, original_name: 'IFNA-H-BC-6.xlsx', absorbance: { matrix }, detect_target: 'HER3' },
+  ]
+  readonly.elisa = []
+  readonly.editing = true
+  readonly.syncAssayView()
+  assert.equal(readonly.canFillDetectTarget, false)
+  assert.equal(readonly.detectTargetText, 'HER3')
+})
+
 test('检测结果excel只在整屏交接时生成，列表两种视图都能下载', () => {
   assert.equal(columns.WORKBENCH_COLUMNS.some((column) => column.key === 'result_excel' && column.label === '检测结果excel'), true)
   assert.equal(columns.SHEET_COLUMNS.some((column) => column.key === 'result_excel' && column.label === '检测结果excel'), true)
@@ -1301,4 +1601,5 @@ test('产物详情读取和回写等待长过板多时的解密解析', () => {
   assert.match(source, /saveDetectionProduct[\s\S]*timeout: PRODUCT_TIMEOUT/)
   assert.match(source, /saveDetectionWellOverrides[\s\S]*timeout: PRODUCT_TIMEOUT/)
   assert.match(source, /saveDetectionWellTotal[\s\S]*timeout: PRODUCT_TIMEOUT/)
+  assert.match(source, /saveDetectionDetectTarget[\s\S]*timeout: PRODUCT_TIMEOUT/)
 })

@@ -109,7 +109,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 **Labillion 回调** `POST /api/mega-automation/labillion/callback` **无需登录**（镁伽服务器推送）；路由不挂权限依赖，进入业务处理后恒返回 HTTP 200。来源校验可选：配置 `LABILLION_CALLBACK_TOKEN`（请求头 `X-Callback-Token`）或 `LABILLION_CALLBACK_IPS` 后，不满足的请求返回 401 / 403，不进业务处理；设备回传 `POST /api/order-experiment/sync` 同理，对应 `ORDER_SYNC_TOKEN` / `ORDER_SYNC_IPS`。实现见 `modules/auth/external.py`，配置说明见 [deploy.md](./deploy.md)。
 
-**亲和力检测外部下单** `POST /api/discovery/affinity-detection/receive` 无需登录、令牌或来源 IP 白名单，任何能访问接口的调用方均可新增订单并上传订单附件。操作审计为「接收亲和力检测订单」。`created_by` 由调用方填写，不代表已验证的身份。列表、下载、排班、上传实验结果等仍需登录和相应权限。页面手工新增仍走 `/create` 并从登录用户取创建人。
+**亲和力检测外部下单** `POST /api/discovery/affinity-detection/receive` 校验请求头 `X-Callback-Token`（`AFFINITY_RECEIVE_TOKEN` 未配置时拒绝接收），无需登录，也不校验来源 IP。操作审计为「接收亲和力检测订单」。上游传入的 `created_by` 是业务创建人，不代表登录身份；接收令牌不授予列表、下载、排班或上传实验结果权限。页面手工新增仍走 `/create` 并从登录用户取创建人。
 
 **主动状态同步** `POST .../sync-labillion-status` 使用 `mega.page.flow_work_order`（与详情只读同级），供详情页进入时拉取镁伽最新状态；不登记人员权限动作映射，审计操作名为「同步镁伽状态」，实际数据变化仍由通用审计自动记录。
 

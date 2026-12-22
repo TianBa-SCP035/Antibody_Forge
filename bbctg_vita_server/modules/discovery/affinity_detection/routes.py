@@ -11,13 +11,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from core.response import success
 from db.session import get_db
 from integrations.drm_service import encrypted_download
+from modules.auth.external import CALLBACK_TOKEN_HEADER, require_affinity_caller
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.discovery.affinity_detection import service
 from modules.system.audit_context import AuditAction
 from modules.system.audit_routes import audit
 
 router = APIRouter(dependencies=[require("discovery.page.affinity_detection")])
-receive_router = APIRouter()  # 仅用于公开接单，列表、附件下载等仍走页面权限。
+receive_router = APIRouter(dependencies=[Depends(require_affinity_caller)])
 
 
 class ListRequest(BaseModel):
@@ -130,6 +131,7 @@ def create_order(
     summary="外部系统新增亲和力检测订单",
     dependencies=[audit(AuditAction("discovery.affinity_detection.receive", "接收亲和力检测订单", "create", "affinity_detection"))],
     openapi_extra={
+        "parameters": [{"in": "header", "name": CALLBACK_TOKEN_HEADER, "required": True, "schema": {"type": "string"}}],
         "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
             "type": "object", "minProperties": 1, "additionalProperties": False, "properties": {
                 "data": {"type": "string", "contentMediaType": "application/json",
@@ -141,8 +143,8 @@ def create_order(
     },
 )
 async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict:
-    """无需登录、令牌或来源 IP 登记。20 个业务字段均选填。仅传附件时可省略 data，多个附件重复传 files。每次成功均新增一条。"""
-    # 限定字段名和个数，避免调用方传错名称却静默丢失附件。
+    """须携带专用令牌，无需登录。20 个业务字段均选填。仅传附件时可省略 data，多个附件重复传 files。每次成功均新增一条。"""
+    # 鉴权通过后才解析附件；限定字段名和个数，避免调用方传错名称却静默丢失附件。
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise HTTPException(status_code=415, detail="请使用 multipart/form-data 提交订单")
     try:

@@ -156,7 +156,7 @@ repository/
 
 ## 亲和力检测外部下单
 
-`POST /api/discovery/affinity-detection/receive` 接收一条订单及可选附件。只要网络可达即可提交，不校验登录、令牌或来源 IP。只接受 `multipart/form-data`：`data` 为一个 UTF-8 JSON 文本字段，`files` 为可重复的二进制文件字段。不要把 `data` 当成文件上传。
+`POST /api/discovery/affinity-detection/receive` 接收一条订单及可选附件。请求头 `X-Callback-Token` 使用独立的 `AFFINITY_RECEIVE_TOKEN`，未配置则关闭接口；不校验来源 IP。只接受 `multipart/form-data`：`data` 为一个 UTF-8 JSON 文本字段，`files` 为可重复的二进制文件字段。不要把 `data` 当成文件上传。
 
 `data` 最多传一次。兼容未选文件时客户端提交的空 `files` 行（无文件名且无内容），不计入保存的附件数。仅有空行不能创建订单。`files` 中若传入文件路径等文本、缺少文件名的非空内容或有文件名的空文件，整单拒绝，不静默丢弃附件。
 

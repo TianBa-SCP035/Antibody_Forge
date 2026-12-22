@@ -76,6 +76,8 @@ class Settings(BaseSettings):
     order_sync_token: str = ""
     order_sync_ips: str = ""
     order_sync_max_mb: int = 20
+    # 亲和力检测外部下单必须配置专用令牌，留空时接口关闭。
+    affinity_receive_token: str = ""
     fcs_smb_host: str = ""
     fcs_smb_port: int = 445
     fcs_smb_share: str = ""

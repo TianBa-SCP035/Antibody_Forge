@@ -1,4 +1,5 @@
 import json
+import secrets
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +44,13 @@ class AffinityTests(DbTestCase):
         app.dependency_overrides[get_user_context] = lambda: self.user
         self.client = TestClient(app, client=("192.0.2.10", 50000))
         self.addCleanup(self.client.close)
+        self.external = SimpleNamespace(affinity_receive_token=secrets.token_urlsafe(32))
+        caller = patch("modules.auth.external.get_settings", return_value=self.external)
+        caller.start()
+        self.addCleanup(caller.stop)
+
+    def token_headers(self, token=None):
+        return {"X-Callback-Token": self.external.affinity_receive_token if token is None else token}
 
     def create(self, files=None, **values):
         return self.client.post(BASE + "/create", data={
@@ -56,30 +64,28 @@ class AffinityTests(DbTestCase):
 
     def receive(self, values, files=(), **extra):
         return self.client.post(
-            BASE + "/receive",
+            BASE + "/receive", headers=self.token_headers(),
             files=[("data", (None, json.dumps(values, ensure_ascii=False))), *[("files", f) for f in files], *extra.items()],
         )
 
-    def test_public_receive_still_validates_requests_and_keeps_page_routes_private(self):
+    def test_receive_requires_dedicated_token(self):
+        url = BASE + "/receive"
+        self.assertEqual(self.client.post(url).status_code, 401)
+        self.assertEqual(self.client.post(url, headers=self.token_headers("wrong")).status_code, 401)
+        self.external.affinity_receive_token = ""
+        self.assertEqual(self.client.post(url, headers=self.token_headers("unused")).status_code, 503)
+        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
+
+    def test_receive_token_still_validates_requests_and_keeps_page_routes_private(self):
         self.client.app.dependency_overrides.pop(get_user_context)
-        self.assertEqual(self.client.post(BASE + "/receive", json={}).status_code, 415)
+        self.assertEqual(self.client.post(BASE + "/receive", headers=self.token_headers(), json={}).status_code, 415)
         self.assertEqual(self.receive({"sample_count": -1}).status_code, 422)
         self.assertEqual(self.receive({}, [("invalid.exe", b"test")]).status_code, 422)
         self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
         for path in ("/list", "/create", "/schedule", "/results"):
             with self.subTest(path=path):
-                self.assertEqual(self.client.post(BASE + path, json={}).status_code, 401)
-        self.assertEqual(self.client.get(BASE + "/files/1").status_code, 401)
-
-    def test_public_receive_accepts_unregistered_sources_without_credentials(self):
-        self.client.app.dependency_overrides.pop(get_user_context)
-        for ip in ("198.51.100.20", "2001:db8::1"):
-            with self.subTest(ip=ip):
-                client = TestClient(self.client.app, client=(ip, 50000))
-                self.addCleanup(client.close)
-                res = client.post(BASE + "/receive", files={"data": (None, "{}")})
-                self.assertEqual(res.status_code, 200, res.text)
-        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 2)
+                self.assertEqual(self.client.post(BASE + path, headers=self.token_headers(), json={}).status_code, 401)
+        self.assertEqual(self.client.get(BASE + "/files/1", headers=self.token_headers()).status_code, 401)
 
     @mock_download_drm
     def test_receive_stores_all_fields_and_files_without_page_login(self):
@@ -128,7 +134,7 @@ class AffinityTests(DbTestCase):
                 self.assertIsNotNone(row.ordered_at)
 
         response = self.client.post(
-            BASE + "/receive",
+            BASE + "/receive", headers=self.token_headers(),
             files={"files": ("仅附件.pdf", b"%PDF-1.7")},
         )
         self.assertEqual(response.status_code, 200, response.text)
@@ -159,6 +165,7 @@ class AffinityTests(DbTestCase):
                 )
                 res = self.client.post(BASE + "/receive", content=body, headers={
                     "Content-Type": "multipart/form-data; boundary=order",
+                    **self.token_headers(),
                 })
                 self.assertEqual(res.status_code, expected, res.text)
         self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 1)
@@ -168,7 +175,9 @@ class AffinityTests(DbTestCase):
         res = self.receive({}, [("保留.pdf", b"pdf"), (None, "测试.rar")])
         self.assertEqual(res.status_code, 422)
         self.assertIn("File", res.json()["message"])
-        self.assertEqual(self.client.post(BASE + "/receive", files={"files": (None, b"")}).status_code, 422)
+        self.assertEqual(self.client.post(
+            BASE + "/receive", headers=self.token_headers(), files={"files": (None, b"")},
+        ).status_code, 422)
         self.assertEqual(self.receive({}, data=(None, "{}")).status_code, 422)
         self.assertEqual(self.receive({}, other=(None, "")).status_code, 422)
         res = self.receive({}, [(None, b"")] * (service.MAX_FILES + 1))

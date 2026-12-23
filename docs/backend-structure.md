@@ -156,10 +156,10 @@ repository/
 
 ## 亲和力检测外部下单
 
-`POST /api/discovery/affinity-detection/receive` 接收一条订单及可选附件。请求头 `X-Callback-Token` 使用独立的 `AFFINITY_RECEIVE_TOKEN`，未配置则关闭接口；不校验来源 IP。只接受 `multipart/form-data`：`data` 为一个 UTF-8 JSON 文本字段，`files` 为可重复的二进制文件字段。不要把 `data` 当成文件上传。
+`POST /api/discovery/affinity-detection/receive` 接收一条订单及可选附件。请求头 `X-Callback-Token` 使用独立的 `AFFINITY_RECEIVE_TOKEN`，未配置则关闭接口；不校验来源 IP。只接受 `multipart/form-data`：`data` 为一个 UTF-8 JSON 文本字段，内容与原来的订单字段相同；`files` 为一个 Text 字段，值为 JSON。单份附件写成 `{"fileName":"文件名","filePath":"路径"}`，多份写成上述对象的数组。不要把附件放进 `data`，也不要上传文件内容。
 
-`data` 最多传一次。兼容未选文件时客户端提交的空 `files` 行（无文件名且无内容），不计入保存的附件数。仅有空行不能创建订单。`files` 中若传入文件路径等文本、缺少文件名的非空内容或有文件名的空文件，整单拒绝，不静默丢弃附件。
+`data` 和 `files` 各最多传一次。空的 `files` 文本忽略。`files` 若上传二进制文件、不是 JSON，或缺少 `fileName` / `filePath`，整单拒绝。
 
-外部下单的 20 个业务字段均选填，包含靶点名称、创建人和订单附件。仅传附件时可省略 `data`，无附件时省略 `files`。`data={}` 也会创建订单。缺少 `target_name`、`created_by` 时保留空字符串；缺少 `ordered_at` 时取接收时间。其余文本、数字、布尔字段约束见 `/openapi.json` 中该接口的 `data.contentSchema`。不接受排班、结果、记录 ID 或版本。外部订单附件只收压缩包、Excel、Word、PDF，最多 20 个，单文件不超过 `min(UPLOAD_MAX_MB, 50)` MiB。页面手工新增规则不变。
+外部下单的 20 个业务字段均选填，包含靶点名称和创建人。仅传附件时可省略 `data`，无附件时省略 `files`。`data={}` 也会创建订单。缺少 `target_name`、`created_by` 时保留空字符串；缺少 `ordered_at` 时取接收时间。其余文本、数字、布尔字段约束见 `/openapi.json` 中该接口的 `data.contentSchema`。不接受排班、结果、记录 ID 或版本。`fileName` 只收压缩包、Excel、Word、PDF，最多 20 个。页面不再提供本地新增。
 
-订单和附件元数据分别写入 `discovery_affinity_detection`、`discovery_affinity_file`，原件保存在 `repository/uploads/affinity-detection/`。任一附件失败整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。每次成功都新增，不按项目编号去重；超时先在亲和力检测页面核对，不能盲目重发。
+订单写入 `discovery_affinity_detection`，附件只把 OSS 路径和原文件名写入 `discovery_affinity_file`，不落本地磁盘。下载订单附件时由后端按保存的路径去 OSS 取文件：完整 `http(s)` 地址直接访问，相对路径或 `oss://` 路径拼到 `AFFINITY_OSS_BASE_URL`。实验结果仍保存在 `repository/uploads/affinity-detection/`。任一附件路径不合法则整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。每次成功都新增，不按项目编号去重；超时先在亲和力检测页面核对，不能盲目重发。

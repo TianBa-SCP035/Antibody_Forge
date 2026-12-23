@@ -1,9 +1,12 @@
 """亲和力检测：订单、排班及订单附件与实验结果。"""
 
+import re
 import secrets
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
+import requests
 from fastapi import UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -23,6 +26,8 @@ EXTENSIONS = DOCUMENT_EXTENSIONS | {
 }
 EXTERNAL_ORDER_EXTENSIONS = DOCUMENT_EXTENSIONS | {".pdf"}
 MAX_FILES = 20
+MAX_OSS_PATH = 2048
+LOCAL_STORAGE = re.compile(r"^\d+/(?:order|result)/[0-9a-f]{32}\.[A-Za-z0-9]+$")
 
 
 def _serialize(db: Session, rows: list[Order]) -> list[dict]:
@@ -160,8 +165,85 @@ def _commit_files(
         raise
 
 
+def _oss_path(path: str) -> str:
+    """校验外部订单附件的 OSS 路径。"""
+    text = str(path or "").strip()
+    if not text or len(text) > MAX_OSS_PATH or any(ord(char) < 32 for char in text):
+        raise ValueError("OSS 路径不合法")
+    parsed = urlparse(text)
+    if parsed.scheme and parsed.scheme not in {"http", "https", "oss"}:
+        raise ValueError("OSS 路径不合法")
+    return text
+
+
+def _oss_filename(name: str) -> str:
+    """校验外部订单附件文件名。"""
+    filename = upload_filename(name)
+    suffix = Path(filename).suffix.lower()
+    if suffix not in EXTERNAL_ORDER_EXTENSIONS or any(ord(char) < 32 for char in filename):
+        raise ValueError("外部订单附件仅支持压缩包、Excel、Word 和 PDF 文件")
+    return filename
+
+
+def _oss_download_url(stored: str) -> str:
+    text = stored.strip()
+    if text.startswith(("http://", "https://")):
+        return text
+    base = str(get_settings().affinity_oss_base_url or "").strip().rstrip("/")
+    if not base:
+        raise NotFoundError("未配置 OSS 访问地址")
+    if text.startswith("oss://"):
+        text = text[6:]
+    return f"{base}/{text.lstrip('/')}"
+
+
+def fetch_oss(stored: str) -> bytes:
+    """按保存的 OSS 路径取回附件原件。"""
+    url = _oss_download_url(stored)
+    limit = min(get_settings().upload_max_bytes, 50 * 1024 * 1024)
+    try:
+        with requests.get(url, timeout=60, stream=True, allow_redirects=True) as response:
+            if response.status_code != 200:
+                raise NotFoundError("OSS 附件不存在或无法读取")
+            chunks: list[bytes] = []
+            size = 0
+            for chunk in response.iter_content(64 * 1024):
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > limit:
+                    raise ValueError("OSS 附件超过大小上限")
+                chunks.append(chunk)
+    except requests.RequestException as exc:
+        raise NotFoundError("无法从 OSS 读取附件") from exc
+    content = b"".join(chunks)
+    if not content:
+        raise NotFoundError("OSS 附件为空")
+    return content
+
+
+def _commit_oss_paths(db: Session, row: Order, files: list[dict], actor: str) -> dict:
+    """外部订单只保存文件名和 OSS 路径，不落本地磁盘。"""
+    try:
+        db.flush()
+        for item in files:
+            name = _oss_filename(item["fileName"])
+            path = _oss_path(item["filePath"])
+            db.add(Attachment(
+                detection_id=row.id, kind="order", original_name=name, storage_path=path,
+                byte_size=0, uploaded_by=actor,
+            ))
+        db.flush()
+        item = _serialize(db, [row])[0]
+        db.commit()
+        return item
+    except Exception:
+        db.rollback()
+        raise
+
+
 def create_order(
-    db: Session, values: dict, files: list[UploadFile], actor: str, *, external_order: bool = False,
+    db: Session, values: dict, files: list, actor: str, *, external_order: bool = False,
 ) -> dict:
     if len(files) > MAX_FILES:
         raise ValueError("订单附件最多 20 个")
@@ -173,7 +255,9 @@ def create_order(
     values["ordered_at"] = values.get("ordered_at") or datetime.now()
     row = Order(**values, created_by=actor)
     db.add(row)
-    return _commit_files(db, row, "order", files, actor, external_order=external_order)
+    if external_order:
+        return _commit_oss_paths(db, row, files, actor)
+    return _commit_files(db, row, "order", files, actor)
 
 
 def save_results(
@@ -196,11 +280,13 @@ def save_results(
     return _commit_files(db, row, "result", files, actor)
 
 
-def file_download(db: Session, file_id: int) -> tuple[Path, str]:
+def file_download(db: Session, file_id: int) -> tuple[Path | bytes, str]:
     file = db.get(Attachment, file_id)
     if file is None or file.removed_at is not None:
         raise NotFoundError("附件不存在或已移除")
-    path = _file_path(file.storage_path)
-    if not path.is_file():
-        raise NotFoundError("附件文件不存在")
-    return path, file.original_name
+    if LOCAL_STORAGE.fullmatch(file.storage_path or ""):
+        path = _file_path(file.storage_path)
+        if not path.is_file():
+            raise NotFoundError("附件文件不存在")
+        return path, file.original_name
+    return fetch_oss(file.storage_path), file.original_name

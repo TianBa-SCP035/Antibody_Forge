@@ -57,7 +57,7 @@ test('排班和上传按钮仅出现一次，位于右侧操作列', () => {
   assert.doesNotMatch(source.replace(actions, ''), /开始排班|上传实验结果/)
   assert.match(source, /experiment_result[\s\S]*order_attachments[\s\S]*downloadResult\(file\)[\s\S]*{{ file.name }}/)
   assert.doesNotMatch(source, /previewRow|排班预览/)
-  assert.match(source, /v-if="canCreate"/)
+  assert.doesNotMatch(source, /v-if="canCreate"|>新增</)
   assert.match(actions, /v-if="canSchedule"[\s\S]*v-if="canUpload"/)
   for (const label of [
     '靶点名称', '实验类型', '实验进度', '项目级别', '项目状态', '实验负责人',
@@ -132,12 +132,9 @@ test('实验结果多选、追加及删除仅在确认后作用于当前行，�
   assert.equal(row.experiment_result.length, 0)
 })
 
-test('建单、分页、排班与附件接口路径和表单字段一致，下载只传附件 ID', async () => {
+test('分页、排班与附件接口路径和表单字段一致，下载只传附件 ID', async () => {
   const client = api((url, body) => [url, body])
   const file = new File(['selected'], '结果.7z')
-  const [path, data] = client.createAffinityOrder({ target_name: '示例' }, [file])
-  assert.equal(path, '/discovery/affinity-detection/create')
-  assert.equal(JSON.parse(data.get('data')).target_name, '示例')
   assert.equal(client.listAffinityOrders({ page: 1 })[0], '/discovery/affinity-detection/list')
   assert.equal(client.saveAffinitySchedule({ id: 4 })[0], '/discovery/affinity-detection/schedule')
   const [url, body] = client.saveAffinityResults({ id: 4, version: 2 }, [file], [3, 5])

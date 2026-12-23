@@ -1007,7 +1007,7 @@ CREATE TABLE IF NOT EXISTS discovery_affinity_file (
   detection_id BIGINT NOT NULL COMMENT '亲和力检测ID',
   kind VARCHAR(16) NOT NULL COMMENT '订单附件order或实验结果result',
   original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
-  storage_path VARCHAR(512) NOT NULL COMMENT '存储路径',
+  storage_path VARCHAR(2048) NOT NULL COMMENT '本地相对路径或 OSS 路径',
   byte_size BIGINT NOT NULL COMMENT '文件大小',
   uploaded_by VARCHAR(128) NOT NULL COMMENT '上传人',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',

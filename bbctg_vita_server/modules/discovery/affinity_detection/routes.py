@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from typing import Literal
 
@@ -8,6 +9,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from core.errors import ForbiddenError
 from core.response import success
 from db.session import get_db
 from integrations.drm_service import encrypted_download
@@ -107,23 +109,42 @@ class ScheduleRequest(BaseModel):
     remark: str | None = Field(max_length=10000)
 
 
+def _receive_files(parts: list) -> list[dict]:
+    """files 只接受一次 Text JSON：单个对象或对象数组，字段为 fileName、filePath。"""
+    if not parts:
+        return []
+    if len(parts) > 1:
+        raise ValueError("files 最多传一次")
+    raw = parts[0]
+    if not isinstance(raw, str):
+        raise ValueError("files 请以 Text 传 JSON，不要上传文件内容")
+    text = raw.strip()
+    if not text:
+        return []
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("files 必须是 JSON 文本") from exc
+    items = payload if isinstance(payload, list) else [payload]
+    files = []
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"fileName", "filePath"}:
+            raise ValueError("files 每项只能包含 fileName 和 filePath")
+        name, path = item["fileName"], item["filePath"]
+        if not isinstance(name, str) or not isinstance(path, str):
+            raise ValueError("fileName 和 filePath 必须是字符串")
+        files.append({"fileName": name, "filePath": path})
+    return files
+
+
 @router.post("/list")
 def list_orders(data: ListRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.list_rows(db, data.model_dump()))
 
 
 @router.post("/create", dependencies=[require("discovery.affinity_detection.create", audit="新增亲和力检测")])
-def create_order(
-    data: str = Form(...),
-    files: list[UploadFile] | None = File(None),
-    db: Session = Depends(get_db),
-    user: UserContext = Depends(get_user_context),
-) -> dict:
-    try:
-        order = CreateRequest.model_validate_json(data)
-    except ValidationError as exc:
-        raise ValueError("请填写靶点名称，并检查订单字段的格式和长度") from exc
-    return success(service.create_order(db, order.model_dump(), files or [], user.display_name or user.username))
+def create_order() -> dict:
+    raise ForbiddenError("页面新增已关闭")
 
 
 @receive_router.post(
@@ -136,38 +157,27 @@ def create_order(
             "type": "object", "minProperties": 1, "additionalProperties": False, "properties": {
                 "data": {"type": "string", "contentMediaType": "application/json",
                          "contentSchema": ReceiveRequest.model_json_schema(), "description": "订单 JSON 字符串，各字段均可省略"},
-                "files": {"type": "array", "description": "订单附件", "maxItems": service.MAX_FILES,
-                          "items": {"type": "string", "format": "binary"}},
+                "files": {"type": "string", "contentMediaType": "application/json",
+                          "description": "附件 JSON 文本，对象或数组，每项含 fileName、filePath"},
             },
         }}}},
     },
 )
 async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict:
-    """须携带专用令牌，无需登录。20 个业务字段均选填。仅传附件时可省略 data，多个附件重复传 files。每次成功均新增一条。"""
+    """须携带专用令牌，无需登录。20 个业务字段均选填。files 以 Text 传 JSON。每次成功均新增一条。"""
     # 鉴权通过后才解析附件；限定字段名和个数，避免调用方传错名称却静默丢失附件。
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise HTTPException(status_code=415, detail="请使用 multipart/form-data 提交订单")
     try:
-        # 没选文件的 files 行可能没有 filename，解析器会把它计为文本字段。
-        async with request.form(max_files=service.MAX_FILES, max_fields=1 + service.MAX_FILES) as form:
+        async with request.form(max_files=service.MAX_FILES, max_fields=2) as form:
             if set(form) - {"data", "files"}:
                 raise ValueError("表单只允许 data 和 files，请将订单字段放入 data 的 JSON 中")
             data = form.get("data", "{}")
             if len(form.getlist("data")) > 1 or not isinstance(data, str):
                 raise ValueError("data 必须是 JSON 文本，且最多传一次")
-            files = []
-            for part in form.getlist("files"):
-                if isinstance(part, str):
-                    if not part:
-                        continue
-                    raise ValueError("files 未收到带文件名的附件，请将类型设为 File 并重新选择本地文件")
-                if not part.filename:
-                    if part.size == 0:
-                        continue
-                    raise ValueError("files 附件缺少文件名，请重新选择本地文件")
-                files.append(part)
+            files = _receive_files(form.getlist("files"))
             if "data" not in form and not files:
-                raise ValueError("请提交 data 文本或选择有效的 files 附件")
+                raise ValueError("请提交 data 文本或 files 的 JSON 文本")
             try:
                 order = ReceiveRequest.model_validate_json(data)
             except ValidationError as exc:
@@ -182,11 +192,11 @@ async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict
         detail = str(exc.detail)
         if exc.status_code == 400:
             if detail.startswith("Too many fields"):
-                detail = "表单文本项过多，请只保留一项 data 并移除多余的空附件行"
+                detail = "表单文本项过多，请只保留一项 data 和一项 files"
             elif detail.startswith("Too many files"):
-                detail = f"订单附件最多 {service.MAX_FILES} 个"
+                detail = "files 请以 Text 传 JSON，不要上传文件内容"
             elif detail.startswith("Part exceeded maximum size"):
-                detail = "表单文本过大，请检查 data 长度，并确认 files 以 File 类型上传且包含文件名"
+                detail = "表单文本过大，请检查 data 和 files 长度"
         raise HTTPException(status_code=exc.status_code, detail=detail) from exc
     return success({
         "id": item["id"], "experiment_project_code": item["experiment_project_code"],

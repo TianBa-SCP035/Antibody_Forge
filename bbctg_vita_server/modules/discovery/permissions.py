@@ -87,7 +87,7 @@ ACCESS = ModuleAccess(
              route_path="/discovery/affinity-detection", sort_order=424, message="没有权限访问亲和力检测"),
         action("discovery.affinity_detection.create", "新增亲和力检测", resource="affinity_detection",
                action="create", ui_key="discovery.affinity_detection.create_button",
-               parent_code="discovery.page.affinity_detection", sort_order=425, message="没有权限新增亲和力检测"),
+               parent_code="discovery.page.affinity_detection", sort_order=425, message="页面新增已关闭"),
         action("discovery.affinity_detection.schedule", "亲和力检测排班", resource="affinity_detection",
                action="schedule", ui_key="discovery.affinity_detection.schedule_button",
                parent_code="discovery.page.affinity_detection", sort_order=426, message="没有权限安排亲和力检测"),

@@ -6,20 +6,18 @@ import {
 } from 'element-plus'
 
 import {
-  AFFINITY_CREATE, AFFINITY_RESULT, AFFINITY_SCHEDULE, downloadAffinityFile, listAffinityOrders,
+  AFFINITY_RESULT, AFFINITY_SCHEDULE, downloadAffinityFile, listAffinityOrders,
 } from '#/api/discoveryAffinityDetection'
 import { notifyApiError } from '#/api/errors'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { hasAccessCode } from '#/utils/accessCode'
-import AffinityCreateDialog from './AffinityCreateDialog.vue'
 import AffinityResultDialog from './AffinityResultDialog.vue'
 import AffinityScheduleDialog from './AffinityScheduleDialog.vue'
 
 defineOptions({ name: 'DiscoveryAffinityDetection' })
 
 const userStore = useUserStore()
-const canCreate = computed(() => hasAccessCode(userStore.userInfo, AFFINITY_CREATE))
 const canSchedule = computed(() => hasAccessCode(userStore.userInfo, AFFINITY_SCHEDULE))
 const canUpload = computed(() => hasAccessCode(userStore.userInfo, AFFINITY_RESULT))
 const query = reactive({ page: 1, limit: 20 })
@@ -48,7 +46,6 @@ const defaultOrderTime = [new Date(2000, 0, 1, 0, 0, 0), new Date(2000, 0, 1, 23
 const rows = ref([])
 const total = ref(0)
 const loading = ref(false)
-const createDialog = ref(null)
 const scheduleDialog = ref(null)
 const resultDialog = ref(null)
 const detailRow = ref(null)
@@ -162,12 +159,6 @@ function resetFilters() {
 onMounted(() => load())
 onDeactivated(() => { detailRow.value = null })
 
-function created() {
-  ElMessage.success('新增成功')
-  tableRef.value?.setScrollLeft(0)
-  load(1)
-}
-
 function saved(row, data) {
   Object.assign(row, data)
   ElMessage.success('保存成功')
@@ -190,7 +181,6 @@ async function downloadResult(file) {
   <div class="workbench-list-page">
     <WorkbenchPageHeader title="亲和力检测" :total="total">
       <ElButton :loading="loading" @click="load()">刷新</ElButton>
-      <ElButton v-if="canCreate" type="primary" @click="createDialog.open()">新增</ElButton>
     </WorkbenchPageHeader>
     <section class="filter-strip">
       <ElInput v-model="filters.target_name" class="filter-item" clearable placeholder="靶点名称" @keyup.enter="search" />
@@ -314,7 +304,6 @@ async function downloadResult(file) {
         <ElButton @click="detailRow = null">关闭</ElButton>
       </template>
     </ElDialog>
-    <AffinityCreateDialog ref="createDialog" :fields="orderFields" @created="created" />
     <AffinityScheduleDialog ref="scheduleDialog" @confirm="saved" />
     <AffinityResultDialog ref="resultDialog" @confirm="saved" />
   </div>

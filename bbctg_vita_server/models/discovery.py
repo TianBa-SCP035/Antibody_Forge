@@ -406,7 +406,7 @@ class DiscoveryAffinityFile(Base):
     )
     kind: Mapped[str] = mapped_column(String(16), comment="订单附件order或实验结果result")
     original_name: Mapped[str] = mapped_column(String(255), comment="原文件名")
-    storage_path: Mapped[str] = mapped_column(String(512), comment="存储路径")
+    storage_path: Mapped[str] = mapped_column(String(2048), comment="本地相对路径或 OSS 路径")
     byte_size: Mapped[int] = mapped_column(BigInteger, comment="文件大小")
     uploaded_by: Mapped[str] = mapped_column(String(128), comment="上传人")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="上传时间")

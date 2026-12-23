@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from core.errors import NotFoundError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoveryAffinityDetection, DiscoveryAffinityFile
@@ -29,10 +30,20 @@ class AffinityTests(DbTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        settings = SimpleNamespace(repository_root=self.root, upload_max_bytes=16)
+        settings = SimpleNamespace(repository_root=self.root, upload_max_bytes=16, affinity_oss_base_url="")
         config = patch.object(service, "get_settings", return_value=settings)
         config.start()
         self.addCleanup(config.stop)
+        self.oss = {}
+
+        def fetch_oss(path):
+            if path not in self.oss:
+                raise NotFoundError("无法从 OSS 读取附件")
+            return self.oss[path]
+
+        oss = patch.object(service, "fetch_oss", side_effect=fetch_oss)
+        oss.start()
+        self.addCleanup(oss.stop)
         app = create_app()
         self.user = UserContext(1, "user", "测试用户", [], [PAGE, CREATE, SCHEDULE, RESULT])
 
@@ -52,21 +63,49 @@ class AffinityTests(DbTestCase):
     def token_headers(self, token=None):
         return {"X-Callback-Token": self.external.affinity_receive_token if token is None else token}
 
-    def create(self, files=None, **values):
-        return self.client.post(BASE + "/create", data={
-            "data": json.dumps({"target_name": "示例", "sample_count": 0, "is_customer_project": False, **values})
-        }, files=files)
+    def create(self, files=(), **values):
+        payload = {
+            "target_name": "示例", "sample_count": 0, "is_customer_project": False,
+            "created_by": self.user.display_name or self.user.username, **values,
+        }
+        received = self.receive(payload, files)
+        if received.status_code != 200:
+            return received
+        order_id = received.json()["data"]["id"]
+        listed = self.client.post(BASE + "/list", json={"limit": 200})
+        row = next(item for item in listed.json()["data"]["items"] if item["id"] == order_id)
+        received._content = json.dumps({"code": 0, "data": row}, ensure_ascii=False).encode()
+        return received
 
     def results(self, row, files=(), remove=()):
         return self.client.post(BASE + "/results", data={
             "id": row["id"], "version": row["version"], "remove_ids": list(remove),
         }, files=[("files", f) for f in files])
 
+    def file_item(self, item):
+        if isinstance(item, dict):
+            return item
+        name = str(item).rsplit("/", 1)[-1]
+        return {"fileName": name, "filePath": item}
+
     def receive(self, values, files=(), **extra):
-        return self.client.post(
-            BASE + "/receive", headers=self.token_headers(),
-            files=[("data", (None, json.dumps(values, ensure_ascii=False))), *[("files", f) for f in files], *extra.items()],
-        )
+        parts = [("data", (None, json.dumps(values, ensure_ascii=False)))]
+        payload, binaries = [], []
+        for item in files:
+            if isinstance(item, tuple):
+                binaries.append(("files", item))
+            else:
+                entry = self.file_item(item)
+                payload.append(entry)
+                path = entry.get("filePath") if isinstance(entry, dict) else None
+                if path:
+                    self.oss.setdefault(path, b"oss:" + str(path).encode())
+        if payload:
+            body = payload[0] if len(payload) == 1 else payload
+            parts.append(("files", (None, json.dumps(body, ensure_ascii=False))))
+        parts.extend(binaries)
+        parts.extend(extra.items())
+        return self.client.post(BASE + "/receive", headers=self.token_headers(), files=parts)
 
     def test_receive_requires_dedicated_token(self):
         url = BASE + "/receive"
@@ -80,7 +119,7 @@ class AffinityTests(DbTestCase):
         self.client.app.dependency_overrides.pop(get_user_context)
         self.assertEqual(self.client.post(BASE + "/receive", headers=self.token_headers(), json={}).status_code, 415)
         self.assertEqual(self.receive({"sample_count": -1}).status_code, 422)
-        self.assertEqual(self.receive({}, [("invalid.exe", b"test")]).status_code, 422)
+        self.assertEqual(self.receive({}, [{"fileName": "invalid.exe", "filePath": "oss/invalid.exe"}]).status_code, 422)
         self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
         for path in ("/list", "/create", "/schedule", "/results"):
             with self.subTest(path=path):
@@ -99,7 +138,15 @@ class AffinityTests(DbTestCase):
             "group_task_name": "任务一", "sd": "负责人", "analysis_requirements": "需求\n第二行",
             "experiment_description": "外部订单说明",
         }
-        files = [("材料.zip", b"zip"), ("表.xlsx", b"sheet"), ("文档.docx", b"doc"), ("订单.PDF", b"%PDF-1.7")]
+        files = [
+            {"fileName": "材料.zip", "filePath": "oss/材料.zip"},
+            {"fileName": "表.xlsx", "filePath": "oss/表.xlsx"},
+            {"fileName": "文档.docx", "filePath": "oss/文档.docx"},
+            {"fileName": "订单.PDF", "filePath": "https://oss.example/订单.PDF"},
+        ]
+        contents = [b"zip", b"sheet", b"doc", b"%PDF-1.7"]
+        for item, content in zip(files, contents):
+            self.oss[item["filePath"]] = content
         res = self.receive(values, files)
         self.assertEqual(res.status_code, 200, res.text)
         order_id = res.json()["data"]["id"]
@@ -113,10 +160,14 @@ class AffinityTests(DbTestCase):
         self.assertEqual({key: row[key] for key in values}, values)
         self.assertEqual(row["id"], order_id)
         self.assertEqual(row["experiment_result"], [])
-        self.assertEqual([file["name"] for file in row["order_attachments"]], [name for name, _ in files])
+        self.assertEqual([file["name"] for file in row["order_attachments"]], ["材料.zip", "表.xlsx", "文档.docx", "订单.PDF"])
+        stored = self.db.query(DiscoveryAffinityFile).order_by(DiscoveryAffinityFile.id).all()
+        self.assertEqual([file.storage_path for file in stored], [item["filePath"] for item in files])
+        self.assertEqual([file.original_name for file in stored], [item["fileName"] for item in files])
+        self.assertFalse(any(p.is_file() for p in self.root.rglob("*")))
         pdf = row["order_attachments"][-1]
         self.assertEqual(pdf["uploaded_by"], values["created_by"])
-        self.assertEqual(unpack_download(self.client.get(f"{BASE}/files/{pdf['id']}").content), files[-1][1])
+        self.assertEqual(unpack_download(self.client.get(f"{BASE}/files/{pdf['id']}").content), contents[-1])
 
     def test_receive_all_fields_optional_including_files(self):
         for values in (
@@ -135,57 +186,42 @@ class AffinityTests(DbTestCase):
 
         response = self.client.post(
             BASE + "/receive", headers=self.token_headers(),
-            files={"files": ("仅附件.pdf", b"%PDF-1.7")},
+            files={"files": (None, json.dumps({"fileName": "仅附件.pdf", "filePath": "oss/仅附件.pdf"}, ensure_ascii=False))},
         )
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()["data"]
         self.assertEqual(result["attachment_count"], 1)
         file = self.db.query(DiscoveryAffinityFile).one()
-        self.assertEqual((file.detection_id, file.original_name), (result["id"], "仅附件.pdf"))
+        self.assertEqual(
+            (file.detection_id, file.original_name, file.storage_path),
+            (result["id"], "仅附件.pdf", "oss/仅附件.pdf"),
+        )
 
-    def test_receive_ignores_unselected_files_and_keeps_rar(self):
-        res = self.receive({"experiment_project_code": "E03"}, [(None, b""), ("测试.rar", b"rar"), (None, b"")])
-        self.assertEqual(res.status_code, 200, res.text)
-        self.assertEqual(res.json()["data"]["attachment_count"], 1)
-        file = self.db.query(DiscoveryAffinityFile).one()
-        self.assertEqual(file.original_name, "测试.rar")
-        self.assertEqual((self.root / "uploads/affinity-detection" / file.storage_path).read_bytes(), b"rar")
+        response = self.receive({"experiment_project_code": "E03"}, [{"fileName": "测试.rar", "filePath": "bucket/测试.rar"}])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["data"]["attachment_count"], 1)
 
-        res = self.receive({}, [(None, b"")])
+    def test_receive_ignores_empty_files_text(self):
+        res = self.client.post(
+            BASE + "/receive", headers=self.token_headers(),
+            files=[("data", (None, "{}")), ("files", (None, "  "))],
+        )
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json()["data"]["attachment_count"], 0)
 
-    def test_receive_empty_filename_only_skips_empty_content(self):
-        for content, expected in [(b"", 200), (b"rar", 422)]:
-            with self.subTest(content=content):
-                body = (
-                    b'--order\r\nContent-Disposition: form-data; name="data"\r\n\r\n{}\r\n'
-                    b'--order\r\nContent-Disposition: form-data; name="files"; filename=""\r\n'
-                    b'Content-Type: application/octet-stream\r\n\r\n' + content + b"\r\n--order--\r\n"
-                )
-                res = self.client.post(BASE + "/receive", content=body, headers={
-                    "Content-Type": "multipart/form-data; boundary=order",
-                    **self.token_headers(),
-                })
-                self.assertEqual(res.status_code, expected, res.text)
-        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 1)
-        self.assertEqual(self.db.query(DiscoveryAffinityFile).count(), 0)
-
-    def test_receive_rejects_text_instead_of_file_and_invalid_form_fields(self):
-        res = self.receive({}, [("保留.pdf", b"pdf"), (None, "测试.rar")])
+    def test_receive_rejects_binary_files_and_invalid_form_fields(self):
+        res = self.receive({}, [{"fileName": "保留.pdf", "filePath": "oss/保留.pdf"}, ("测试.rar", b"rar")])
         self.assertEqual(res.status_code, 422)
-        self.assertIn("File", res.json()["message"])
         self.assertEqual(self.client.post(
-            BASE + "/receive", headers=self.token_headers(), files={"files": (None, b"")},
+            BASE + "/receive", headers=self.token_headers(), files={"files": ("仅附件.pdf", b"%PDF-1.7")},
         ).status_code, 422)
         self.assertEqual(self.receive({}, data=(None, "{}")).status_code, 422)
         self.assertEqual(self.receive({}, other=(None, "")).status_code, 422)
-        res = self.receive({}, [(None, b"")] * (service.MAX_FILES + 1))
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("表单文本项过多", res.json()["message"])
-        res = self.receive({}, [(None, b"x" * (1024 * 1024 + 1))])
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("文件名", res.json()["message"])
+        self.assertEqual(self.client.post(
+            BASE + "/receive", headers=self.token_headers(),
+            files=[("data", (None, "{}")), ("files", (None, "不是json"))],
+        ).status_code, 422)
+        self.assertEqual(self.receive({"files": [{"fileName": "a.pdf", "filePath": "a.pdf"}]}).status_code, 422)
         self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
         self.assertEqual(self.db.query(DiscoveryAffinityFile).count(), 0)
         self.assertFalse(any(p.is_file() for p in self.root.rglob("*")))
@@ -199,10 +235,17 @@ class AffinityTests(DbTestCase):
         ):
             with self.subTest(invalid=invalid):
                 self.assertEqual(self.receive(values | invalid).status_code, 422)
-        for file in [("图.png", b"x"), ("空.zip", b""), ("大.doc", b"x" * 17), ("表.xlsx.exe", b"x")]:
-            self.assertEqual(self.receive(values, [("第一份.pdf", b"pdf"), file]).status_code, 422)
-        self.assertEqual(self.receive(values, attachment=("丢失.pdf", b"pdf")).status_code, 422)
-        self.assertEqual(self.receive(values, [("表.xls", b"x")] * 21).status_code, 400)
+        for item in (
+            {"fileName": "图.png", "filePath": "oss/图.png"},
+            {"fileName": "a.pdf", "filePath": "file:///tmp/a.pdf"},
+            {"fileName": "a.zip", "filePath": "ftp://oss.example/a.zip"},
+            {"fileName": "表.xlsx.exe", "filePath": "oss/表.xlsx.exe"},
+            {"fileName": "缺路径.pdf"},
+        ):
+            self.assertEqual(self.receive(values, [{"fileName": "第一份.pdf", "filePath": "oss/第一份.pdf"}, item]).status_code, 422)
+        self.assertEqual(self.receive(values, attachment=(None, "丢失.pdf")).status_code, 422)
+        too_many = [{"fileName": f"{i}.xls", "filePath": f"oss/{i}.xls"} for i in range(21)]
+        self.assertEqual(self.receive(values, too_many).status_code, 422)
         self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 0)
         self.assertEqual(self.db.query(DiscoveryAffinityFile).count(), 0)
         self.assertFalse(any(p.is_file() for p in self.root.rglob("*")))
@@ -213,15 +256,16 @@ class AffinityTests(DbTestCase):
 
     def test_permissions_and_pagination(self):
         self.user.permissions = [CREATE]
-        self.assertEqual(self.create().status_code, 403)
+        self.assertEqual(self.client.post(BASE + "/create", data={"data": "{}"}).status_code, 403)
         self.assertEqual(self.client.post(BASE + "/list", json={}).status_code, 403)
         self.user.permissions = [PAGE]
-        self.assertEqual(self.create().status_code, 403)
+        self.assertEqual(self.client.post(BASE + "/create", data={"data": "{}"}).status_code, 403)
         self.assertEqual(self.client.post(BASE + "/schedule", json={}).status_code, 403)
         self.assertEqual(self.results({"id": 1, "version": 1}).status_code, 403)
         self.user.permissions.append(CREATE)
-        self.assertEqual(self.create(target_name=" ").status_code, 422)
-        self.assertEqual(self.create(created_by="fake").status_code, 422)
+        closed = self.client.post(BASE + "/create", data={"data": json.dumps({"target_name": "示例"})})
+        self.assertEqual(closed.status_code, 403)
+        self.assertIn("页面新增已关闭", closed.json()["message"])
         for i in range(2):
             response = self.create(experiment_project_code=str(i))
             self.assertEqual(response.status_code, 200, response.text)
@@ -233,7 +277,7 @@ class AffinityTests(DbTestCase):
 
     @mock_download_drm
     def test_schedule_upload_reload_download_and_remove(self):
-        response = self.create(files={"files": ("订单.docx", b"order")})
+        response = self.create(files=["订单.docx"])
         self.assertEqual(response.status_code, 200, response.text)
         row = response.json()["data"]
         order = row["order_attachments"][0]

@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     order_sync_max_mb: int = 20
     # 亲和力检测外部下单必须配置专用令牌，留空时接口关闭。
     affinity_receive_token: str = ""
+    # 外部订单附件为相对路径时，拼到该 OSS 根地址后下载；完整 http(s) 地址可直接取。
+    affinity_oss_base_url: str = ""
     fcs_smb_host: str = ""
     fcs_smb_port: int = 445
     fcs_smb_share: str = ""

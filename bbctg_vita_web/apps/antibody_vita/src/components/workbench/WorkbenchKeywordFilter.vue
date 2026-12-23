@@ -1,6 +1,6 @@
 <script setup>
 import { Refresh, Search, Tools } from '@element-plus/icons-vue'
-import { ElButton, ElIcon, ElInput, ElOption } from 'element-plus'
+import { ElButton, ElIcon, ElInput, ElOption, ElSelect } from 'element-plus'
 import { onBeforeUnmount, onDeactivated, ref } from 'vue'
 
 import ListFilterSelect from '#/components/ListFilterSelect.vue'
@@ -105,6 +105,29 @@ function pasteCodes(field, event) {
         @keydown="searchOnEnter"
         @clear="$emit('search')"
       />
+      <ElSelect
+        v-else-if="field.multiple"
+        class="quick-field"
+        :class="field.class"
+        multiple
+        collapse-tags
+        collapse-tags-tooltip
+        :max-collapse-tags="1"
+        :model-value="Array.isArray(field.value) ? field.value : (field.value ? [field.value] : [])"
+        :placeholder="field.placeholder"
+        :aria-label="field.label"
+        :title="`${field.label}：可多选，命中任一所选值`"
+        clearable
+        filterable
+        @visible-change="toggleOptions(field.key, $event)"
+        @update:model-value="$emit('field-change', field.key, $event)"
+        @change="$emit('search')"
+      >
+        <ElOption
+          v-for="item in activeKey === field.key ? options : []"
+          :key="item.value" :label="item.label || String(item.value)" :value="item.value"
+        />
+      </ElSelect>
       <ListFilterSelect
         v-else
         class="quick-field"

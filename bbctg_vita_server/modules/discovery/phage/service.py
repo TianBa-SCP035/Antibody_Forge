@@ -20,6 +20,7 @@ from models.molecular_cell import MolecularLibraryOrder
 from models.system import SysOperationLog, SysOperationLogItem
 from utils.batch_save import CONFLICT_MESSAGE
 from utils.model_fields import clean_field, model_fields
+from utils.normalize import split_tokens
 from utils.uploads import contained_path, read_limited, upload_filename
 
 DOCUMENTS = (".xls", ".xlsx", ".xlsm", ".xlsb", ".pdf", ".jpg", ".jpeg", ".png", ".gif",
@@ -30,16 +31,19 @@ ARCHIVES = (".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz2",
 EXTENSIONS = {
     "detection_qc": DOCUMENTS + ARCHIVES,
     "sequencing_qc": (".spf", ".txt", ".clc") + FASTA + ARCHIVES,
-    "ngs_qc": DOCUMENTS + (".gel",) + FASTA + ARCHIVES,
 }
+# 页面已不再录入。列保留旧数据，历史纯文本仍可供噬菌体 NGS 交接带入。
+RETIRED_FIELDS = ("ngs_round", "ngs_qc")
 MAX_FILES = 20
 PROJECT_STATUSES = ("未开始", "进行中", "项目结题-送测单克隆", "项目结题-送测NGS", "项目结题")
-FIELDS = model_fields(DiscoveryPhage, readonly=("source_library_order_id", "display_handoff_status", *EXTENSIONS))
+FIELDS = model_fields(
+    DiscoveryPhage, readonly=("source_library_order_id", "display_handoff_status", *EXTENSIONS, *RETIRED_FIELDS),
+)
 SOURCE_FIELDS = ("project_code", "target_name", "target_type", "pm", "mouse_strain", "harvest_date")
 EXPERIMENT_FIELDS = (
     "phage_code", "experiment_type", "objective", "project_level", "owner", "panning_time",
-    "panning_antigen", "panning_io", "positive_rate", "ngs_round", "ngs_batch", "ngs_concentration",
-    "ngs_date", "project_status", *EXTENSIONS,
+    "panning_antigen", "panning_io", "positive_rate", "submit_sample_name", "submit_date", "remark",
+    "ngs_batch", "ngs_concentration", "ngs_date", "project_status", *EXTENSIONS,
 )
 PHAGE_PROJECT_CODE = replace(FIELDS["project_code"], label="来源")
 WORKBENCH_DETAIL_FIELDS = (
@@ -87,6 +91,9 @@ def _record(row: DiscoveryPhage) -> dict:
         else:
             files[key] = [item["name"] for item in entries or []]
             keys[key] = [item["key"] for item in entries or []]
+    legacy_qc = getattr(row, "ngs_qc")
+    if isinstance(legacy_qc, str):
+        result["ngs_qc"] = legacy_qc
     # 同名附件替换也算变更，存储键不下发到浏览器。
     revision = sha256(json.dumps([row.id, result, keys], sort_keys=True).encode()).hexdigest()
     return {"id": row.id, **result, "files": files, "revision": revision}
@@ -418,16 +425,29 @@ def delete_record(
     return {"removed_ids": removed_ids, "updated": updated}
 
 
+def _normalize_project_status(row: DiscoveryPhage) -> None:
+    """编辑只能选一项。没改过的旧文本整段保留。"""
+    history = inspect(row).attrs.project_status.history
+    if not history.has_changes():
+        return
+    current = str(row.project_status or "").strip()
+    previous = str((history.deleted[0] if history.deleted else "") or "").strip()
+    if current == previous:
+        row.project_status = current or None
+        return
+    tokens = split_tokens(current)
+    if len(tokens) > 1 or any(token not in PROJECT_STATUSES for token in tokens):
+        raise ValueError("项目运行状态只能选择一项：" + "、".join(PROJECT_STATUSES))
+    row.project_status = tokens[0] if tokens else None
+
+
 def _save(
     db: Session, row: DiscoveryPhage, uploads: dict[str, list[UploadFile]], removals: dict,
 ) -> dict:
     saved: list[Path] = []
     discarded: list[Path] = []
     try:
-        # 旧记录未改状态时，允许保留原来的自由文本。
-        if row.project_status and row.project_status not in PROJECT_STATUSES:
-            if inspect(row).attrs.project_status.history.has_changes():
-                raise ValueError("项目运行状态只能选择：" + "、".join(PROJECT_STATUSES))
+        _normalize_project_status(row)
         for field in EXTENSIONS:
             files = uploads.get(field, [])
             indices = removals.get(field, [])
@@ -474,7 +494,7 @@ def _save(
 
 def attachment(db: Session, record_id: int, field: str, index: int) -> tuple[Path, str]:
     row = db.get(DiscoveryPhage, record_id)
-    files = getattr(row, field) if row and field in EXTENSIONS else None
+    files = getattr(row, field) if row and field in (*EXTENSIONS, "ngs_qc") else None
     if not isinstance(files, list) or not 0 <= index < len(files):
         raise NotFoundError("附件不存在")
     item = files[index]

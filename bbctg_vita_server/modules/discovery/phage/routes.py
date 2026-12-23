@@ -72,11 +72,10 @@ def create_record(
     payload: str = Form(...),
     detection_qc: list[UploadFile] = File(default=[]),
     sequencing_qc: list[UploadFile] = File(default=[]),
-    ngs_qc: list[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
     user: SysUser = Depends(get_current_user),
 ) -> dict:
-    uploads = {"detection_qc": detection_qc, "sequencing_qc": sequencing_qc, "ngs_qc": ngs_qc}
+    uploads = {"detection_qc": detection_qc, "sequencing_qc": sequencing_qc}
     return success(service.create_record(db, payload, uploads, actor_name(user)))
 
 
@@ -88,10 +87,9 @@ def update_record(
     removed: str = Form("{}"),
     detection_qc: list[UploadFile] = File(default=[]),
     sequencing_qc: list[UploadFile] = File(default=[]),
-    ngs_qc: list[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
 ) -> dict:
-    uploads = {"detection_qc": detection_qc, "sequencing_qc": sequencing_qc, "ngs_qc": ngs_qc}
+    uploads = {"detection_qc": detection_qc, "sequencing_qc": sequencing_qc}
     return success(service.update_record(db, record_id, revision, payload, uploads, removed))
 
 

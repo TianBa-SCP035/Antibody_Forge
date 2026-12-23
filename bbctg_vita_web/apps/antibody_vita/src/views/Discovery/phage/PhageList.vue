@@ -1,7 +1,7 @@
 <script>
 import { useUserStore } from '@vben/stores';
 import { Edit, Plus } from '@element-plus/icons-vue';
-import { ElButton, ElCheckbox, ElDialog, ElEmpty, ElMessage, ElMessageBox, ElTable, ElTableColumn } from 'element-plus';
+import { ElButton, ElDialog, ElEmpty, ElMessage, ElMessageBox, ElTable, ElTableColumn } from 'element-plus';
 
 import {
   deletePhageRecord, downloadPhageFile, fetchPhageWorkbench, handoffPhageDisplay, listPhageRecords,
@@ -21,25 +21,23 @@ import { hasAccessCode } from '#/utils/accessCode';
 
 import { EDITOR_SECTIONS } from '../workbench/discoveryColumns';
 import {
-  experimentColumns, libraryColumns, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
-  phageGroups, phageHeaderColumns, phageRow, phageRows, phageViewRows, sourceColumns,
+  experimentViewColumns, libraryColumns, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
+  phageGroups, phageHeaderColumns, phageRow, phageRows, phageViewRows, sourceColumns, splitProjectStatus,
 } from './phageColumns';
 import PhageCreateDialog from './PhageCreateDialog.vue';
-import PhageDetectionDialog from './PhageDetectionDialog.vue';
 import PhageEditDialog from './PhageEditDialog.vue';
-import PhageNgsDialog from './PhageNgsDialog.vue';
 
 export default {
   name: 'DiscoveryPhage',
   components: {
-    ElButton, ElCheckbox, ElDialog, ElEmpty, ElTable, ElTableColumn,
-    PhageCreateDialog, PhageDetectionDialog, PhageEditDialog, PhageNgsDialog, WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
+    ElButton, ElDialog, ElEmpty, ElTable, ElTableColumn,
+    PhageCreateDialog, PhageEditDialog, WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
     WorkbenchKeywordFilter, WorkbenchPageHeader, WorkbenchTableCard,
   },
   mixins: [workbenchHeaderMenuMixin],
   setup() {
     return {
-      Edit, Plus, sourceColumns, libraryColumns, experimentColumns, phageDetailValue,
+      Edit, Plus, sourceColumns, libraryColumns, experimentViewColumns, phageDetailValue, splitProjectStatus,
       userStore: useUserStore(),
       headerMenuColumns: phageHeaderColumns,
     };
@@ -51,20 +49,14 @@ export default {
       libraryHandoffs: {},
       groups: [],
       groupDialog: null,
+      experimentViewKey: null,
       rows: [],
       upload: null,
       loading: false,
       createVisible: false,
       editingGroup: null,
       deleting: null,
-      handoffRecord: null,
       handingOff: false,
-      displayRecord: null,
-      displayVisible: false,
-      ngsRecord: null,
-      ngsVisible: false,
-      detectionRecord: null,
-      detectionVisible: false,
       detailId: null,
       workbenchData: null,
       detailMessage: '',
@@ -77,8 +69,10 @@ export default {
   },
   computed: {
     activeGroup() {
-      if (this.groupDialog?.deletion) return this.groupDialog.group;
       return this.groupDialog && this.groups.find(group => group.key === this.groupDialog.key);
+    },
+    experimentView() {
+      return this.experimentViewKey && this.groups.find(group => group.key === this.experimentViewKey);
     },
     detailIndex() {
       return this.rows.findIndex(row => row.id === this.detailId);
@@ -101,29 +95,14 @@ export default {
     canHandoff() {
       return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_HANDOFF);
     },
-    canHandoffLater() {
-      return ['done', 'expanded'].includes(this.handoffRecord?.display_handoff_status) && !this.handingOff;
-    },
-    displayPreview() {
-      const row = this.displayRecord;
-      if (!row) return [];
-      return [
-        ['项目编号', row.project_code],
-        ['靶点', row.target_name],
-        ['靶点类型', row.target_type],
-        ['PM', row.pm],
-        ['小鼠品系', row.mouse_strain],
-        ['上机日期', row.harvest_date],
-        ['实验类型', row.experiment_type],
-        ['实验目标', row.objective],
-      ];
-    },
     quickFilters() {
       const { fields, loadValues, ...bindings } = this.quickFilterBind;
       const statuses = phageColumns.find(column => column.field === 'project_status').options;
       return {
         ...bindings,
-        fields: fields.filter(field => field.key !== 'target_name'),
+        fields: fields.filter(field => field.key !== 'target_name').map(field => (
+          field.key === 'project_status' ? { ...field, multiple: true } : field
+        )),
         loadValues(key, options) {
           if (key !== 'project_status') return loadValues(key, options);
           const keyword = options?.keyword?.trim().toLowerCase() || '';
@@ -162,15 +141,9 @@ export default {
   },
   deactivated() {
     this.groupDialog = null;
+    this.experimentViewKey = null;
     this.editingGroup = null;
     this.detailId = null;
-    this.handoffRecord = null;
-    this.displayVisible = false;
-    this.displayRecord = null;
-    this.ngsVisible = false;
-    this.ngsRecord = null;
-    this.detectionVisible = false;
-    this.detectionRecord = null;
   },
   methods: {
     async loadRecords() {
@@ -201,6 +174,12 @@ export default {
     },
     openGroup(key, mode) {
       this.closeHeaderMenu();
+      if (mode.key === 'experiments') {
+        this.groupDialog = null;
+        this.experimentViewKey = key;
+        return;
+      }
+      this.experimentViewKey = null;
       this.groupDialog = { key, mode };
     },
     fullGroup(row) {
@@ -230,79 +209,82 @@ export default {
     openForm() {
       this.createVisible = true;
     },
-    openDisplayHandoff() {
-      const row = this.handoffRecord;
-      if (!row || !this.canHandoff || this.handingOff || row.display_handoff_status === 'expanded') return;
-      this.displayRecord = row;
-      this.handoffRecord = null;
+    async confirmDisplayHandoff(row) {
+      if (!row || !this.canHandoff || !this.upload || this.handingOff) return;
+      if (row.display_handoff_status === 'expanded') {
+        ElMessage.info('该历史记录无需交接至噬菌体展示。');
+        return;
+      }
+      const count = this.fullGroup(row)?.builds.length ?? 0;
+      const message = count
+        ? `当前已有${count}条文库构建数据，是否要交接到噬菌体展示？`
+        : '是否要交接到噬菌体展示？';
+      try {
+        const confirmed = await ElMessageBox.confirm(message, '交接', {
+          confirmButtonText: '确定', cancelButtonText: '取消', closeOnClickModal: false,
+        });
+        if (confirmed !== 'confirm') return;
+      } catch {
+        return;
+      }
+      await this.handoffDisplay(row);
     },
-    async handoffDisplay() {
-      const row = this.displayRecord;
-      if (!this.displayVisible || !row || !this.canHandoff || this.handingOff || row.display_handoff_status === 'expanded') return;
+    async handoffDisplay(row) {
+      if (!row || !this.canHandoff || this.handingOff || row.display_handoff_status === 'expanded') return;
       this.handingOff = true;
       try {
         const { record, created, library_order_id } = await handoffPhageDisplay(row.id, row.revision);
         const updated = phageRow(record);
         const index = this.records.findIndex(item => item.id === row.id);
         if (index !== -1) this.records[index] = updated;
-        if (this.displayRecord === row) this.displayVisible = false;
         this.getList();
         ElMessage.success(`交接成功，${created ? '已新增' : '已关联'}噬菌体展示工单 ${library_order_id}`);
       } catch {
-        // 请求拦截器显示错误，交接失败时不解锁后续入口。
+        // 请求拦截器显示错误。
       } finally {
         this.handingOff = false;
       }
     },
-    openNgsHandoff() {
-      if (!this.canHandoff || !this.canHandoffLater) return;
-      this.ngsRecord = this.handoffRecord;
-      this.handoffRecord = null;
+    experimentHandoffTarget(row) {
+      const tokens = splitProjectStatus(row?.project_status);
+      if (tokens.includes('项目结题-送测单克隆')) return '单克隆';
+      if (tokens.includes('项目结题-送测NGS')) return 'NGS';
+      return '';
     },
-    openDetectionHandoff() {
-      if (!this.canHandoff || !this.canHandoffLater) return;
-      this.detectionRecord = this.handoffRecord;
-      this.handoffRecord = null;
+    async confirmExperimentHandoff(row) {
+      if (!row || !this.canHandoff || this.handingOff) return;
+      const target = this.experimentHandoffTarget(row);
+      if (!target) {
+        ElMessage.warning('当前项目运行状态不能交接');
+        return;
+      }
+      try {
+        const confirmed = await ElMessageBox.confirm(`是否交接到${target}？`, '交接', {
+          confirmButtonText: '确定', cancelButtonText: '取消', closeOnClickModal: false,
+        });
+        if (confirmed !== 'confirm') return;
+      } catch {
+        return;
+      }
+      ElMessage.info(`${target}交接逻辑尚未接入`);
     },
-    onHandoffClosed() {
-      this.displayVisible = !!this.displayRecord;
-      this.ngsVisible = !!this.ngsRecord;
-      this.detectionVisible = !!this.detectionRecord;
-    },
-    toggleDetail(row) {
-      this.detailId = this.detailId === row.id ? null : row.id;
-    },
-    deleteRecord(row) {
-      if (!this.canDelete || this.deleting || this.loading) return;
+    async confirmExperimentDelete(row) {
+      if (!row || !this.canDelete || this.deleting || this.loading) return;
       const group = this.fullGroup(row);
       if (!group) return;
-      this.closeHeaderMenu();
-      this.groupDialog = {
-        group, deletion: true, selected: new Set(),
-        mode: { key: 'experiments', label: '删除噬菌体数据' },
-      };
-    },
-    async confirmDelete(mode) {
-      const dialog = this.groupDialog;
-      if (!dialog?.deletion || !this.canDelete || this.deleting || this.loading) return;
-      const { group, selected } = dialog;
-      const all = mode === 'all';
-      if (!all && (mode !== 'selected' || !selected.size)) return;
-      const ids = all ? [] : [...selected];
-      const label = [group.source.project_code, group.source.target_name, group.source.target_type,
-        group.source.pm, group.source.mouse_strain, group.source.harvest_date].filter(Boolean).join(' / ') || `#${group.source.id}`;
-      const message = all
-        ? `确定永久删除「${label}」当前主表、${group.builds.length} 条文库构建数据、${group.experiments.length} 条噬菌体产生数据及其附件？不影响上游工单。`
-        : `确定永久删除「${label}」勾选的 ${ids.length} 条噬菌体产生数据及其附件？主表和文库构建数据将保留。`;
-      this.deleting = mode;
       try {
-        const confirmed = await ElMessageBox.confirm(message, all ? '删除当前来源的所有数据' : '删除勾选的产生数据', {
-          type: 'warning', confirmButtonText: all ? '确认删除所有' : '确认删除勾选',
-          confirmButtonClass: 'el-button--danger', cancelButtonText: '取消', closeOnClickModal: false,
+        const confirmed = await ElMessageBox.confirm('是否要删除该条数据？', '删除', {
+          type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消',
+          confirmButtonClass: 'el-button--danger', closeOnClickModal: false,
         });
-        if (confirmed !== 'confirm' || this.groupDialog !== dialog || !this.canDelete) return;
+        if (confirmed !== 'confirm' || !this.canDelete) return;
+      } catch {
+        return;
+      }
+      this.deleting = 'selected';
+      try {
         const { removed_ids, updated } = await deletePhageRecord(group.source.id, {
-          mode, selected_ids: ids, library_revisions: group.libraryRevisions,
+          mode: 'selected', selected_ids: [row.id], library_revisions: group.libraryRevisions,
           revisions: Object.fromEntries(group.records.map(item => [item.id, item.revision])),
         });
         const removed = new Set(removed_ids);
@@ -311,11 +293,48 @@ export default {
           delete this.libraries[id];
           delete this.libraryHandoffs[id];
         }
-        this.groupDialog = null;
         this.applyEdits(updated);
-        ElMessage.success(all ? '已删除当前来源的所有数据' : `已删除 ${ids.length} 条噬菌体产生数据`);
+        ElMessage.success('已删除该条噬菌体产生数据');
       } catch {
-        // 取消确认或请求失败时保留勾选，接口错误由拦截器提示。
+        // 请求失败时保留当前展示，接口错误由拦截器提示。
+      } finally {
+        this.deleting = null;
+      }
+    },
+    toggleDetail(row) {
+      this.detailId = this.detailId === row.id ? null : row.id;
+    },
+    async confirmSourceDelete() {
+      const view = this.experimentView;
+      if (!view || !this.canDelete || this.deleting || this.loading) return;
+      const group = this.fullGroup(view.source);
+      if (!group) return;
+      try {
+        const confirmed = await ElMessageBox.confirm('是否删除该来源及其下的所有记录', '删除', {
+          type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消',
+          confirmButtonClass: 'el-button--danger', closeOnClickModal: false,
+        });
+        if (confirmed !== 'confirm' || !this.canDelete) return;
+      } catch {
+        return;
+      }
+      this.deleting = 'all';
+      try {
+        const { removed_ids, updated } = await deletePhageRecord(group.source.id, {
+          mode: 'all', selected_ids: [], library_revisions: group.libraryRevisions,
+          revisions: Object.fromEntries(group.records.map(item => [item.id, item.revision])),
+        });
+        const removed = new Set(removed_ids);
+        this.records = this.records.filter(item => !removed.has(item.id));
+        for (const id of removed) {
+          delete this.libraries[id];
+          delete this.libraryHandoffs[id];
+        }
+        this.experimentViewKey = null;
+        this.applyEdits(updated);
+        ElMessage.success('已删除该来源及其下的所有记录');
+      } catch {
+        // 请求失败时保留当前展示，接口错误由拦截器提示。
       } finally {
         this.deleting = null;
       }
@@ -368,6 +387,7 @@ export default {
       this.groups = groups.slice(start, start + limit);
       this.rows = this.groups.map(group => group.source);
       if (this.groupDialog && !this.activeGroup) this.groupDialog = null;
+      if (this.experimentViewKey && !this.experimentView) this.experimentViewKey = null;
       if (!this.detailRow) this.detailId = null;
     },
   },
@@ -386,6 +406,7 @@ export default {
       </ElButton>
     </WorkbenchPageHeader>
 
+    <template v-if="!experimentView">
     <WorkbenchKeywordFilter
       v-model="listQuery.target_name"
       class="phage-filters"
@@ -456,7 +477,7 @@ export default {
               link
               type="primary"
               :aria-label="`${mode.label}，${row[mode.key].length} 条`"
-              aria-haspopup="dialog"
+              :aria-haspopup="mode.key === 'builds' ? 'dialog' : undefined"
               @click.stop="openGroup(row.key, mode)"
             >
               {{ row[mode.key].length }} 条
@@ -469,7 +490,7 @@ export default {
           align="center"
           class-name="action-column-cell"
           :show-overflow-tooltip="false"
-          :width="84 + (canEdit ? 74 : 0) + (canHandoff ? 62 : 0) + (canDelete ? 62 : 0)"
+          :width="84 + (canEdit ? 74 : 0) + (canHandoff ? 62 : 0)"
         >
           <template #default="{ row: { source: row, records } }">
             <div class="phage-actions">
@@ -479,17 +500,8 @@ export default {
               <ElButton v-if="canEdit" class="phage-edit" type="primary" size="small" :icon="Edit" :disabled="!upload || loading" @click.stop="editGroup(row)">
                 编辑
               </ElButton>
-              <ElButton v-if="canHandoff" type="success" size="small" :disabled="!upload || handingOff || records.length !== 1" @click.stop="handoffRecord = row">
+              <ElButton v-if="canHandoff" type="success" size="small" :disabled="!upload || handingOff || records.length !== 1" @click.stop="confirmDisplayHandoff(row)">
                 交接
-              </ElButton>
-              <ElButton
-                v-if="canDelete"
-                type="danger"
-                size="small"
-                :disabled="loading || !!deleting"
-                @click.stop="deleteRecord(row)"
-              >
-                删除
               </ElButton>
             </div>
           </template>
@@ -502,84 +514,84 @@ export default {
       </ElTable>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
-    <ElDialog
-      v-if="canHandoff"
-      :model-value="!!handoffRecord"
-      title="交接"
-      width="min(440px, 94vw)"
-      align-center
-      destroy-on-close
-      :show-close="!handingOff"
-      :close-on-click-modal="!handingOff"
-      :close-on-press-escape="!handingOff"
-      @update:model-value="handoffRecord = null"
-      @closed="onHandoffClosed"
-    >
-      <div v-if="handoffRecord" class="handoff-content">
-        <div>来源：{{ handoffRecord.project_code || '—' }}　靶点：{{ handoffRecord.target_name || '—' }}</div>
-        <div class="handoff-buttons">
-          <ElButton
-            type="primary"
-            :disabled="handoffRecord.display_handoff_status === 'expanded'"
-            @click="openDisplayHandoff"
-          >噬菌体展示</ElButton>
-          <ElButton :disabled="!canHandoffLater" @click="openNgsHandoff">噬菌体NGS</ElButton>
-          <ElButton :disabled="!canHandoffLater" @click="openDetectionHandoff">检测与合成</ElButton>
-        </div>
-        <div class="detail-message" role="status">
-          <template v-if="handoffRecord.display_handoff_status === 'expanded'">该历史记录无需交接至噬菌体展示。</template>
-          <template v-else-if="handoffRecord.display_handoff_status === 'done'">已交接至噬菌体展示，再次交接只补充工单空项。</template>
-          <template v-else>请先交接至噬菌体展示。已关联的工单只补充空项。</template>
-        </div>
+    </template>
+    <div v-else class="phage-view">
+      <div class="phage-view-bar">
+        <ElButton @click="experimentViewKey = null">返回列表</ElButton>
+        <p class="group-summary">
+          来源：{{ experimentView.source.project_code || '—' }}　靶点：{{ experimentView.source.target_name || '—' }}
+          　共 {{ experimentView.experiments.length }} 条
+        </p>
       </div>
-    </ElDialog>
-    <ElDialog
-      v-if="canHandoff && displayRecord"
-      v-model="displayVisible"
-      title="交接至噬菌体展示"
-      width="min(600px, 94vw)"
-      align-center
-      destroy-on-close
-      :show-close="!handingOff"
-      :close-on-click-modal="false"
-      :close-on-press-escape="!handingOff"
-      @closed="displayRecord = null"
-    >
-      <dl class="display-preview">
-        <div v-for="[label, value] in displayPreview" :key="label">
-          <dt>{{ label }}</dt>
-          <dd>{{ value || '—' }}</dd>
-        </div>
-      </dl>
-      <p class="detail-message">已关联的工单只补充空项，不覆盖已有数据。靶点类型匹配后才填入靶点形式。</p>
-      <template #footer>
-        <ElButton :disabled="handingOff" @click="displayVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="handingOff" @click="handoffDisplay">确定</ElButton>
-      </template>
-    </ElDialog>
+      <ElEmpty v-if="!experimentView.entries.length" description="暂无文库构建数据和噬菌体产生数据" />
+      <section v-for="(entry, i) in experimentView.entries" :key="entry.key" class="phage-master">
+        <header>
+          <strong v-if="entry.key === 'unassigned'">未关联建库的噬菌体产生数据</strong>
+          <template v-else>
+            <strong>文库构建数据 {{ i + 1 }}</strong>
+            <span v-for="column in libraryColumns" :key="column.field">
+              {{ column.label }}：{{ entry[column.field] || (column.field === 'library_code' ? '暂无编号' : '—') }}
+            </span>
+          </template>
+        </header>
+        <p v-if="!entry.records.length" class="detail-message">暂无噬菌体产生数据</p>
+        <article v-for="(row, j) in entry.records" :key="row.id">
+          <strong>噬菌体产生数据 {{ entry.key === 'unassigned' ? j + 1 : `${i + 1}.${j + 1}` }}</strong>
+          <dl class="phage-fields">
+            <div v-for="column in experimentViewColumns(row.project_status)" :key="column.field">
+              <dt>{{ column.label }}</dt>
+              <dd>
+                <div v-if="column.attachment && row.files[column.field]?.length" class="file-links">
+                  <ElButton
+                    v-for="(name, index) in row.files[column.field]"
+                    :key="index"
+                    link
+                    type="primary"
+                    :title="name"
+                    @click.stop="download(row.id, column.field, index, name)"
+                  >{{ name }}</ElButton>
+                </div>
+                <template v-else>{{ row[column.field] || '—' }}</template>
+              </dd>
+            </div>
+          </dl>
+          <div v-if="canHandoff || canDelete" class="phage-record-actions">
+            <ElButton
+              v-if="canHandoff"
+              type="success"
+              size="small"
+              :disabled="handingOff"
+              @click="confirmExperimentHandoff(row)"
+            >交接</ElButton>
+            <ElButton
+              v-if="canDelete"
+              type="danger"
+              size="small"
+              :disabled="loading || !!deleting"
+              @click="confirmExperimentDelete(row)"
+            >删除</ElButton>
+          </div>
+        </article>
+      </section>
+      <div v-if="canDelete" class="phage-view-actions">
+        <ElButton type="danger" :disabled="loading || !!deleting" @click="confirmSourceDelete">删除</ElButton>
+      </div>
+    </div>
     <ElDialog
       :model-value="!!activeGroup"
       :title="groupDialog?.mode.label"
-      :width="groupDialog?.mode.key === 'builds' ? 'min(800px, 94vw)' : 'min(1500px, 94vw)'"
+      width="min(800px, 94vw)"
       align-center
       destroy-on-close
-      :show-close="!deleting"
-      :close-on-click-modal="!groupDialog?.deletion"
-      :close-on-press-escape="!deleting"
       @update:model-value="groupDialog = null"
       @close="closeHeaderMenu"
     >
       <div v-if="activeGroup" class="phage-panel">
         <p class="group-summary">
           来源：{{ activeGroup.source.project_code || '—' }}　靶点：{{ activeGroup.source.target_name || '—' }}
-          <template v-if="groupDialog.deletion">
-            　靶点类型：{{ activeGroup.source.target_type || '—' }}　PM：{{ activeGroup.source.pm || '—' }}
-            　小鼠品系：{{ activeGroup.source.mouse_strain || '—' }}　剖鼠日期：{{ activeGroup.source.harvest_date || '—' }}
-          </template>
-          <template v-else>　共 {{ activeGroup[groupDialog.mode.key].length }} 条</template>
+          　共 {{ activeGroup.builds.length }} 条
         </p>
         <ElTable
-          v-if="groupDialog.mode.key === 'builds'"
           :data="activeGroup.builds"
           row-key="key"
           class="list-data-table"
@@ -601,94 +613,11 @@ export default {
             <template #default="{ row }">{{ row[column.field] || '—' }}</template>
           </ElTableColumn>
         </ElTable>
-        <template v-else>
-          <ElEmpty v-if="!activeGroup.entries.length" description="暂无文库构建数据和噬菌体产生数据" />
-          <section v-for="entry in activeGroup.entries" :key="entry.key" class="phage-library">
-            <p v-if="entry.key === 'unassigned'" class="library-summary">未关联建库的噬菌体产生数据</p>
-            <dl v-else class="library-summary">
-              <div v-for="column in libraryColumns" :key="column.field">
-                <dt>{{ column.label }}</dt>
-                <dd>{{ entry[column.field] || (column.field === 'library_code' ? '暂无编号' : '—') }}</dd>
-              </div>
-            </dl>
-            <p v-if="!entry.records.length" class="detail-message">暂无噬菌体产生数据</p>
-            <ElTable
-              v-else
-              :data="entry.records"
-              row-key="id"
-              class="list-data-table"
-              :header-cell-class-name="headerCellClassName"
-              border
-              show-overflow-tooltip
-              scrollbar-always-on
-              @header-click="(...args) => !groupDialog?.deletion && onTableHeaderClick(...args)"
-            >
-              <ElTableColumn v-if="groupDialog.deletion" label="勾选" fixed="left" width="64" align="center">
-                <template #default="{ row }">
-                  <ElCheckbox
-                    :aria-label="`勾选噬菌体产生数据 ${row.phage_code || row.id}`"
-                    :model-value="groupDialog.selected.has(row.id)"
-                    :disabled="!!deleting"
-                    @change="checked => checked ? groupDialog.selected.add(row.id) : groupDialog.selected.delete(row.id)"
-                  />
-                </template>
-              </ElTableColumn>
-              <ElTableColumn
-                v-for="column in experimentColumns"
-                :key="column.field"
-                :column-key="column.field"
-                :label="column.label"
-                :min-width="column.width + 16"
-                :fixed="column.field === 'phage_code'"
-              >
-                <template #header>
-                  <span v-if="groupDialog.deletion">{{ column.label }}</span>
-                  <WorkbenchHeaderLabel v-else :label="column.label" v-bind="headerMenuStates[column.field]" />
-                </template>
-                <template #default="{ row }">
-                  <div v-if="column.attachment && row.files[column.field]?.length" class="file-links">
-                    <ElButton
-                      v-for="(name, index) in row.files[column.field]"
-                      :key="index"
-                      link
-                      type="primary"
-                      :title="name"
-                      @click.stop="download(row.id, column.field, index, name)"
-                    >{{ name }}</ElButton>
-                  </div>
-                  <template v-else>{{ row[column.field] || '—' }}</template>
-                </template>
-              </ElTableColumn>
-            </ElTable>
-          </section>
-        </template>
       </div>
       <template #footer>
-        <div v-if="groupDialog?.deletion && canDelete" class="delete-actions">
-          <span>当前来源全部明细：{{ activeGroup.builds.length }} 条文库，{{ activeGroup.experiments.length }} 条产生数据，已勾选 {{ groupDialog.selected.size }} 条</span>
-          <ElButton :disabled="!!deleting" @click="groupDialog = null">取消</ElButton>
-          <ElButton
-            type="danger" plain :loading="deleting === 'selected'"
-            :disabled="!groupDialog.selected.size || !!deleting" @click="confirmDelete('selected')"
-          >删除勾选</ElButton>
-          <ElButton type="danger" :loading="deleting === 'all'" :disabled="!!deleting" @click="confirmDelete('all')">删除所有</ElButton>
-        </div>
-        <ElButton v-else @click="groupDialog = null">关闭</ElButton>
+        <ElButton @click="groupDialog = null">关闭</ElButton>
       </template>
     </ElDialog>
-    <PhageNgsDialog
-      v-if="canHandoff && ngsRecord"
-      v-model="ngsVisible"
-      :record="ngsRecord"
-      @closed="ngsRecord = null"
-    />
-    <PhageDetectionDialog
-      v-if="canHandoff && detectionRecord"
-      v-model="detectionVisible"
-      :record="detectionRecord"
-      @download="download"
-      @closed="detectionRecord = null"
-    />
     <WorkbenchDrawer
       :model-value="!!detailRow"
       size="560px"
@@ -761,6 +690,10 @@ export default {
   --phage-accent: #00c896;
   --phage-glow: #2ee6b8;
   --phage-ink: #047857;
+}
+
+.phage-filters :deep(.quick-field + .quick-field) {
+  width: 176px;
 }
 
 .phage-actions .el-button--danger {
@@ -845,21 +778,88 @@ export default {
   overflow-y: auto;
 }
 
-.delete-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  row-gap: 8px;
-}
-
-.delete-actions span {
-  margin-right: auto;
-  color: var(--el-text-color-regular);
-}
-
 .group-summary {
   margin: 0 0 14px;
   color: var(--el-text-color-regular);
+  overflow-wrap: anywhere;
+}
+
+.phage-view-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.phage-view-bar .group-summary {
+  margin: 0;
+}
+
+.phage-master {
+  padding: 14px 16px 8px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--el-border-radius-base);
+}
+
+.phage-master + .phage-master {
+  margin-top: 16px;
+}
+
+.phage-master header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+.phage-master article {
+  padding: 12px 0 4px;
+}
+
+.phage-master article + article {
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.phage-master article > strong {
+  display: block;
+  margin-bottom: 10px;
+}
+
+.phage-record-actions,
+.phage-view-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.phage-view-actions {
+  margin-top: 16px;
+}
+
+.phage-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.phage-fields div {
+  min-width: 0;
+}
+
+.phage-fields dt {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.phage-fields dd {
+  margin: 4px 0 0;
   overflow-wrap: anywhere;
 }
 

@@ -26,9 +26,12 @@ LIBRARY_HANDOFF = "/api/molecular-cell/library-orders/handoff_phage"
 
 def test_phage_column_comments_match_list_labels() -> None:
     columns = DiscoveryPhage.__table__.c
-    keys = ("experiment_type", "objective", "detection_qc", "sequencing_qc", "ngs_qc")
+    keys = (
+        "experiment_type", "objective", "detection_qc", "sequencing_qc",
+        "submit_sample_name", "submit_date", "remark", "ngs_date",
+    )
     assert [columns[key].comment for key in keys] == [
-        "实验类型", "目标", "检测质控", "单克隆测序质控", "NGS质控结论",
+        "实验类型", "目标", "检测质控", "质控", "送测样品名称", "送测日期", "备注", "交接日期",
     ]
 
 
@@ -84,7 +87,7 @@ class PhageTests(DbTestCase):
         self.enterContext(patch.object(detection, "_uploads_root", return_value=self.root / "copies"))
         item = self.create([
             ("sequencing_qc", ("same.txt", b"first")), ("sequencing_qc", ("same.txt", b"second")),
-            ("ngs_qc", ("other.zip", b"not included")), ("detection_qc", ("report.pdf", b"not included")),
+            ("detection_qc", ("report.pdf", b"not included")),
         ], target_name="靶点甲", pm="项目员", mouse_strain="RN").json()["data"]
         self.assertEqual(self.detection_handoff(item).status_code, 403)
         self.permissions.extend(["discovery.phage.handoff", "discovery.phage.edit"])
@@ -261,9 +264,9 @@ class PhageTests(DbTestCase):
     def test_new_record_in_same_library_has_independent_files(self):
         item = self.create([
             ("detection_qc", ("a.pdf", b"first")), ("detection_qc", ("a.pdf", b"second")),
-            ("ngs_qc", ("b.zip", b"original")),
+            ("sequencing_qc", ("b.zip", b"original")),
         ], owner="原负责人", library_code="L1", library_completed_at="2026-12-16 10:15:20").json()["data"]
-        response = self.create([("detection_qc", ("a.pdf", b"new")), ("ngs_qc", ("b.zip", b"other"))],
+        response = self.create([("detection_qc", ("a.pdf", b"new")), ("sequencing_qc", ("b.zip", b"other"))],
                                library_code="L1", owner="新负责人", phage_code="P2")
         self.assertEqual(response.status_code, 200, response.text)
         copy = response.json()["data"]
@@ -273,13 +276,13 @@ class PhageTests(DbTestCase):
             self.assertEqual(copy[key], item[key])
         self.assertEqual(copy["library_completed_at"], "")
         self.assertEqual(copy["files"]["detection_qc"], ["a.pdf"])
-        self.assertEqual(copy["files"]["ngs_qc"], ["b.zip"])
+        self.assertEqual(copy["files"]["sequencing_qc"], ["b.zip"])
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [copy, item])
         self.assertEqual(service.attachment(self.db, copy["id"], "detection_qc", 0)[0].read_bytes(), b"new")
         self.permissions.append("discovery.phage.edit")
-        self.assertEqual(self.update(copy, removed={"detection_qc": [0], "ngs_qc": [0]}).status_code, 200)
+        self.assertEqual(self.update(copy, removed={"detection_qc": [0], "sequencing_qc": [0]}).status_code, 200)
         for field, index, content in (("detection_qc", 0, b"first"), ("detection_qc", 1, b"second"),
-                                      ("ngs_qc", 0, b"original")):
+                                      ("sequencing_qc", 0, b"original")):
             self.assertEqual(service.attachment(self.db, item["id"], field, index)[0].read_bytes(), content)
 
     def test_removed_expand_route_cannot_duplicate_records_or_files(self):
@@ -596,7 +599,12 @@ class PhageTests(DbTestCase):
         for status in ("项目结题-送测单克隆", "项目结题-送测NGS", "项目结题"):
             copy = self.create(project_status=status).json()["data"]
             self.assertEqual(copy["project_status"], status)
-        self.assertEqual(self.update(item, project_status="").json()["data"]["project_status"], "")
+        cleared = self.update(item, project_status="").json()["data"]
+        self.assertEqual(cleared["project_status"], "")
+        saved = self.update(cleared, project_status="项目结题").json()["data"]
+        self.assertEqual(saved["project_status"], "项目结题")
+        self.assertEqual(self.update(saved, project_status="项目结题,未开始").status_code, 422)
+        self.assertEqual(self.update(saved, project_status="进行中、其他").status_code, 422)
 
     def test_legacy_project_status_can_be_kept_when_editing(self):
         self.permissions.append("discovery.phage.edit")
@@ -620,15 +628,15 @@ class PhageTests(DbTestCase):
 
     def test_edit_attachments_preserves_unmodified_files_and_rolls_back_on_failure(self):
         item = self.create([("detection_qc", ("a.pdf", b"first")), ("detection_qc", ("a.pdf", b"second")),
-                            ("ngs_qc", ("b.zip", b"opaque"))]).json()["data"]
+                            ("sequencing_qc", ("b.zip", b"opaque"))]).json()["data"]
         self.permissions.append("discovery.phage.edit")
         existing = set(self.root.iterdir())
-        for removed in ({"detection_qc": [-1]}, {"ngs_qc": [1]}, {"owner": [0]}, {"ngs_qc": "0"}):
+        for removed in ({"detection_qc": [-1]}, {"sequencing_qc": [1]}, {"owner": [0]}, {"sequencing_qc": "0"}):
             self.assertEqual(self.update(item, removed=removed).status_code, 422)
         self.assertEqual(self.update(item, [("detection_qc", ("a.pdf", b"extra"))] * 19).status_code, 422)
         removed = {"detection_qc": [0]}
         uploads = [("detection_qc", ("a.pdf", b"third"))]
-        failed = self.update(item, [*uploads, ("ngs_qc", ("bad.exe", b"bad"))], removed, owner="不应写入")
+        failed = self.update(item, [*uploads, ("sequencing_qc", ("bad.exe", b"bad"))], removed, owner="不应写入")
         self.assertEqual(failed.status_code, 422)
         self.assertEqual(set(self.root.iterdir()), existing)
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
@@ -637,33 +645,38 @@ class PhageTests(DbTestCase):
         self.assertNotEqual(edited["revision"], item["revision"])
         self.assertEqual(self.update(item, removed=removed).status_code, 409)
         self.assertEqual(len(set(self.root.iterdir()) & existing), 2)
-        for field, index, content in (("detection_qc", 0, b"second"), ("detection_qc", 1, b"third"), ("ngs_qc", 0, b"opaque")):
+        for field, index, content in (("detection_qc", 0, b"second"), ("detection_qc", 1, b"third"), ("sequencing_qc", 0, b"opaque")):
             url = f"{BASE}/files/{item['id']}/{field}/{index}"
             self.assertEqual(unpack_download(self.client.get(url).content), content)
-        cleared = self.update(edited, removed={"ngs_qc": [0]}).json()["data"]
-        self.assertEqual(cleared["files"]["ngs_qc"], [])
+        cleared = self.update(edited, removed={"sequencing_qc": [0]}).json()["data"]
+        self.assertEqual(cleared["files"]["sequencing_qc"], [])
 
     def test_round_trip_and_download(self):
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [])
         files = [
             ("detection_qc", ("a.XLSX", b"first")), ("detection_qc", ("a.XLSX", b"second")),
-            ("ngs_qc", ("b.fasta", b"opaque")), ("ngs_qc", ("c.tif", b"image")),
-            ("ngs_qc", ("d.7z", b"archive")), ("ngs_qc", ("e.pdf", b"doc")),
+            ("sequencing_qc", ("b.fasta", b"opaque")), ("sequencing_qc", ("c.txt", b"image")),
+            ("sequencing_qc", ("d.7z", b"archive")), ("sequencing_qc", ("e.clc", b"doc")),
         ]
         response = self.create(files, harvest_date="2026-10-01", ngs_date="2026-11-02",
-                               panning_time="2026-11-01 14:20:31")
+                               panning_time="2026-11-01 14:20:31", submit_sample_name="样品甲",
+                               submit_date="2026-11-03", remark="备注甲")
         self.assertEqual(response.status_code, 200, response.text)
         item = response.json()["data"]
         self.assertEqual(item["project_code"], "P1")
         self.assertEqual(item["files"]["detection_qc"], ["a.XLSX", "a.XLSX"])
-        self.assertEqual(item["files"]["sequencing_qc"], [])
+        self.assertEqual(item["files"]["sequencing_qc"], ["b.fasta", "c.txt", "d.7z", "e.clc"])
+        self.assertEqual((item["submit_sample_name"], item["submit_date"], item["remark"], item["ngs_date"]),
+                         ("样品甲", "2026-11-03", "备注甲", "2026-11-02"))
+        self.assertNotIn("ngs_round", item)
+        self.assertNotIn("ngs_qc", item)
         self.db.expire_all()
         self.permissions.remove("discovery.phage.create")
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
         url = f"{BASE}/files/{item['id']}"
         self.assertEqual(unpack_download(self.client.get(f"{url}/detection_qc/1").content), b"second")
-        self.assertEqual(unpack_download(self.client.get(f"{url}/ngs_qc/2").content), b"archive")
-        for path in ("ngs_qc/-1", "ngs_qc/4", "created_by/0"):
+        self.assertEqual(unpack_download(self.client.get(f"{url}/sequencing_qc/2").content), b"archive")
+        for path in ("sequencing_qc/-1", "sequencing_qc/4", "created_by/0"):
             self.assertEqual(self.client.get(f"{url}/{path}").status_code, 404)
 
     def test_library_fields_round_trip_and_optional_values(self):
@@ -731,7 +744,9 @@ class PhageTests(DbTestCase):
         for fields in ({"ngs_date": "2026-02-30"}, {"panning_time": "12:00"},
                        {"library_code": "A" * 65}, {"effective_library_size": "B" * 65},
                        {"library_completed_at": "2026-02-30 10:00:00"},
-                       {"created_by": "other"}, {"ngs_qc": "file"}, {"sequencing_qc": "file"}, {"pm": "A" * 129}):
+                       {"created_by": "other"}, {"ngs_qc": "file"}, {"ngs_round": "1"},
+                       {"sequencing_qc": "file"}, {"submit_sample_name": "A" * 256},
+                       {"submit_date": "2026-02-30"}, {"remark": "A" * 1001}, {"pm": "A" * 129}):
             self.assertEqual(self.create(**fields).status_code, 422)
         for name, content in (("a.zip.exe", b"invalid"), ("b.fa", b"text"), ("c.jpg", b""), ("d.zip", b"")):
             files = [("detection_qc", ("a.pdf", b"valid")), ("detection_qc", (name, content))]
@@ -740,7 +755,7 @@ class PhageTests(DbTestCase):
             self.assertEqual(self.create([("sequencing_qc", (name, content))]).status_code, 422)
         with patch.object(self.db, "commit", side_effect=RuntimeError("commit failed")):
             with self.assertRaises(RuntimeError):
-                self.create([("sequencing_qc", ("a.spf", b"opaque")), ("ngs_qc", ("test.zip", b"archive"))])
+                self.create([("sequencing_qc", ("a.spf", b"opaque")), ("sequencing_qc", ("test.zip", b"archive"))])
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
 
@@ -778,4 +793,4 @@ class PhageTests(DbTestCase):
         self.permissions[:] = ["discovery.page.phage", "discovery.phage.create"]
         response = self.create()
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["data"]["files"], {"ngs_qc": [], "detection_qc": [], "sequencing_qc": []})
+        self.assertEqual(response.json()["data"]["files"], {"detection_qc": [], "sequencing_qc": []})

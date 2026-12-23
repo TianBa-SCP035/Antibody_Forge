@@ -15,6 +15,10 @@ type Build = Group['builds'][number];
 const props = defineProps<{ group: Group; canCreate: boolean; upload: PhageUploadRules }>();
 const emit = defineEmits<{ closed: []; saved: [records: PhageRecord[]] }>();
 const visible = ref(true);
+function statusChoices(row: Row, options: string[]) {
+  const current = row.values.project_status;
+  return current && !options.includes(current) ? [current, ...options] : options;
+}
 const saving = ref(false);
 const panel = ref<HTMLElement>();
 let sequence = 0;
@@ -218,8 +222,18 @@ async function submit() {
                 :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
                 :placeholder="`请选择${column.label}`"
               />
-              <ElSelect v-else-if="column.options" v-model="row.values[column.field]" clearable :placeholder="`请选择${column.label}`">
-                <ElOption v-for="option in column.options" :key="option" :label="option" :value="option" />
+              <ElSelect
+                v-else-if="column.options"
+                v-model="row.values[column.field]"
+                clearable
+                :placeholder="`请选择${column.label}`"
+              >
+                <ElOption
+                  v-for="option in statusChoices(row, column.options || [])"
+                  :key="option"
+                  :label="option"
+                  :value="option"
+                />
               </ElSelect>
               <ElInput v-else v-model="row.values[column.field]" clearable :maxlength="column.maxLength ?? 1000" :placeholder="`请输入${column.label}`" />
             </ElFormItem>

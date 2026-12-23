@@ -6,6 +6,7 @@ interface PhageColumn {
   width: number;
   maxLength?: number;
   options?: string[];
+  multiple?: boolean;
   date?: boolean;
   datetime?: boolean;
   attachment?: boolean;
@@ -35,23 +36,18 @@ export const phageColumns: PhageColumn[] = [
   { label: '检测阳性率', field: 'positive_rate', width: 128 },
   { label: '检测质控', field: 'detection_qc', width: 160, attachment: true, hint: 'Excel、PDF、图片及常见压缩包' },
   {
-    label: '单克隆测序质控',
+    label: '质控',
     field: 'sequencing_qc',
     width: 170,
     attachment: true,
     hint: 'SPF、TXT、FASTA、CLC 及常见压缩包',
   },
-  { label: 'NGS送测淘洗轮数', field: 'ngs_round', width: 170 },
+  { label: '送测样品名称', field: 'submit_sample_name', width: 160, maxLength: 255 },
+  { label: '送测日期', field: 'submit_date', width: 130, date: true },
+  { label: '备注', field: 'remark', width: 160, maxLength: 1000 },
   { label: 'NGS样品批次', field: 'ngs_batch', width: 144 },
   { label: 'NGS样品浓度（ng/uL）', field: 'ngs_concentration', width: 204 },
-  { label: 'NGS交接日期', field: 'ngs_date', width: 144, date: true },
-  {
-    label: 'NGS质控结论',
-    field: 'ngs_qc',
-    width: 156,
-    attachment: true,
-    hint: 'FASTA、胶图、PDF、Excel、图片及常见压缩包',
-  },
+  { label: '交接日期', field: 'ngs_date', width: 144, date: true },
   {
     label: '项目运行状态', field: 'project_status', width: 166,
     options: ['未开始', '进行中', '项目结题-送测单克隆', '项目结题-送测NGS', '项目结题'],
@@ -65,6 +61,20 @@ export const libraryColumns = phageColumns.filter(({ field }) =>
 export const experimentColumns = phageColumns
   .filter(column => !sourceColumns.includes(column) && !libraryColumns.includes(column))
   .map(column => column.field === 'ngs_concentration' ? { ...column, label: 'NGS样品浓度' } : column);
+
+const experimentViewFields = [
+  'phage_code', 'experiment_type', 'objective', 'project_level', 'owner', 'panning_time',
+  'panning_antigen', 'panning_io', 'positive_rate', 'detection_qc', 'project_status',
+  'sequencing_qc', 'remark',
+];
+
+export function experimentViewColumns(status: unknown) {
+  const tokens = splitProjectStatus(status);
+  const fields = [...experimentViewFields];
+  if (tokens.includes('项目结题-送测单克隆')) fields.push('submit_sample_name', 'submit_date');
+  if (tokens.includes('项目结题-送测NGS')) fields.push('ngs_batch', 'ngs_concentration', 'ngs_date');
+  return fields.map(field => experimentColumns.find(column => column.field === field)!);
+}
 
 export function hasExperiment(row: PhageRecord) {
   return experimentColumns.some(({ field }) => row[field] || row.files?.[field]?.length);
@@ -201,6 +211,11 @@ export function phageDetailSections(
   ];
 }
 
+export function splitProjectStatus(value: unknown) {
+  return String(value ?? '').split(/[,，、]/).map(item => item.trim()).filter(Boolean)
+    .filter((item, index, list) => list.indexOf(item) === index);
+}
+
 export function phageDetailValue(data: Record<string, unknown>, key: string) {
   const value = data[key === 'target' ? 'target_name' : key];
   const text = Array.isArray(value) ? value.join('、') : String(value ?? '');
@@ -263,9 +278,14 @@ interface ListQuery {
   sort_dir?: string;
 }
 
-function matches(text: string, filter: HeaderFilter) {
-  if (filter.values && !filter.values.includes(text)) return false;
-  if (filter.exclude?.includes(text)) return false;
+function statusTerms(field: string | undefined, text: string) {
+  return field === 'project_status' ? splitProjectStatus(text) : [text];
+}
+
+function matches(text: string, filter: HeaderFilter, field?: string) {
+  const terms = statusTerms(field, text);
+  if (filter.values && !terms.some(term => filter.values?.includes(term))) return false;
+  if (filter.exclude?.some(term => terms.includes(term))) return false;
   const { op, value = '', value2 = '' } = filter.condition ?? {};
   const actual = text.toLowerCase();
   const term = value.trim().toLowerCase();
@@ -287,7 +307,7 @@ function matches(text: string, filter: HeaderFilter) {
 
 export function phageRows(records: PhageDraft[], query: ListQuery, exceptField?: string) {
   const filters = (query.field_filters ?? []).filter(item => item.field !== exceptField);
-  const rows = records.filter(row => filters.every(item => matches(row[item.field] ?? '', item)));
+  const rows = records.filter(row => filters.every(item => matches(row[item.field] ?? '', item, item.field)));
   const field = query.sort_field;
   if (field && !exceptField) {
     const direction = query.sort_dir === 'desc' ? -1 : 1;
@@ -308,8 +328,11 @@ export function phageColumnValues(
   const keyword = query.value_keyword?.trim().toLowerCase() ?? '';
   const counts = new Map<string, number>();
   for (const row of phageRows(records, query, query.field)) {
-    const value = row[query.field] ?? '';
-    if (value.toLowerCase().includes(keyword)) counts.set(value, (counts.get(value) ?? 0) + 1);
+    const raw = row[query.field] ?? '';
+    const values = query.field === 'project_status' && raw ? splitProjectStatus(raw) : [raw];
+    for (const value of values) {
+      if (value.toLowerCase().includes(keyword)) counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
   }
   const items = Array.from(counts, ([value, count]) => ({ value, count }));
   const direction = query.value_order === 'value_desc' ? -1 : 1;

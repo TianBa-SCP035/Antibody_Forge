@@ -182,7 +182,8 @@ test('编辑打开完整来源，追加行只属于所选文库，保存后条�
   }
   Object.defineProperty(vm, 'detailIndex', { get: page('computed').detailIndex })
   vm.getList()
-  assert.equal(vm.groups[0].builds.length, 1)
+  assert.equal(vm.groups[0].builds.length, 2)
+  assert.deepEqual(vm.groups[0].records.map(row => row.id), [5, 4])
   vm.editGroup(vm.rows[0])
   const single = {
     ...page('methods'), canEdit: true, upload: {}, createVisible: false, closeHeaderMenu() {}, buildQuery() { return this.listQuery },
@@ -295,7 +296,7 @@ test('附件按行校验，取消或空白行不写入，仅编辑权限不能�
   assert.equal(original.files.detection_qc.length, 2)
 })
 
-test('同来源多文库、同文库多条记录在同页，条数弹窗随来源切换和关闭', () => {
+test('同来源多文库、同文库多条记录在同页，状态命中一条时展示完整来源', () => {
   const page = phagePage()
   const vm = {
     ...page('methods'), listQuery: { page: 1, limit: 1 }, buildQuery() { return this.listQuery }, closeHeaderMenu() {},
@@ -331,7 +332,8 @@ test('同来源多文库、同文库多条记录在同页，条数弹窗随来�
   vm.listQuery.field_filters = [{ field: 'project_status', values: ['进行中'] }]
   vm.getList(1)
   assert.equal(vm.total, 1)
-  assert.deepEqual(vm.groups[0].records.map(row => row.id), [1])
+  assert.deepEqual(vm.groups[0].records.map(row => row.id), [1, 3, 2])
+  assert.deepEqual(vm.groups[0].builds.map(item => item.library_code), ['L1', 'L2'])
 })
 
 test('交接文库可独立筛选，同编号只显示一次，不增加来源和噬菌体实验', () => {

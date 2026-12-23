@@ -361,10 +361,20 @@ export default {
       const isLibrary = key => libraryColumns.some(column => column.field === key);
       const filters = (query.field_filters ?? []).filter(item => item.field !== exceptField);
       const buildFilters = filters.filter(item => isLibrary(item.field));
-      const matches = phageRows(phageViewRows(this.records, this.libraries), {
-        ...query, field_filters: filters.filter(item => !isLibrary(item.field)),
+      const rows = phageViewRows(this.records, this.libraries);
+      const recordFilters = filters.filter(item => !isLibrary(item.field));
+      const matches = phageRows(rows, {
+        ...query, field_filters: recordFilters,
       });
-      const groups = phageGroups(matches, this.libraries, this.libraryHandoffs);
+      let groups = phageGroups(matches, this.libraries, this.libraryHandoffs);
+      if (recordFilters.some(item => item.field === 'project_status')) {
+        const matchedKeys = new Set(groups.map(group => group.key));
+        const visibleRows = phageRows(rows, {
+          ...query, field_filters: recordFilters.filter(item => item.field !== 'project_status'),
+        });
+        groups = phageGroups(visibleRows, this.libraries, this.libraryHandoffs)
+          .filter(group => matchedKeys.has(group.key));
+      }
       if (!buildFilters.length && !isLibrary(query.sort_field)) return groups;
       return groups.filter(group => {
         const empty = !group.builds.length;

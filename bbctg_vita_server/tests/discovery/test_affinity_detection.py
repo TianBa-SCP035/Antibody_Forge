@@ -201,6 +201,52 @@ class AffinityTests(DbTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["data"]["attachment_count"], 1)
 
+    def test_receive_updates_existing_experiment_project_code(self):
+        first = self.receive(
+            {"experiment_project_code": "E-UPD", "target_name": "原靶点", "pm": "原PM", "created_by": "原创建人"},
+            [{"fileName": "旧.pdf", "filePath": "oss/旧.pdf"}],
+        )
+        self.assertEqual(first.status_code, 200, first.text)
+        order_id = first.json()["data"]["id"]
+        row = self.db.get(DiscoveryAffinityDetection, order_id)
+        row.experiment_progress = "进行中"
+        row.remark = "已排班"
+        self.db.commit()
+        old_file_id = self.db.query(DiscoveryAffinityFile).one().id
+
+        updated = self.receive(
+            {"experiment_project_code": "E-UPD", "target_name": "新靶点"},
+            [{"fileName": "新.pdf", "filePath": "oss/新.pdf"}],
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["data"], {
+            "id": order_id, "experiment_project_code": "E-UPD", "attachment_count": 1,
+        })
+        self.db.expire_all()
+        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 1)
+        row = self.db.get(DiscoveryAffinityDetection, order_id)
+        self.assertEqual((row.target_name, row.pm, row.created_by), ("新靶点", "原PM", "原创建人"))
+        self.assertEqual((row.experiment_progress, row.remark), ("进行中", "已排班"))
+        self.assertEqual(row.version, 2)
+        files = self.db.query(DiscoveryAffinityFile).order_by(DiscoveryAffinityFile.id).all()
+        self.assertEqual(len(files), 2)
+        self.assertIsNotNone(files[0].removed_at)
+        self.assertEqual((files[1].original_name, files[1].storage_path, files[1].removed_at), ("新.pdf", "oss/新.pdf", None))
+        self.user.permissions = [PAGE]
+        self.assertEqual(self.client.get(f"{BASE}/files/{old_file_id}").status_code, 404)
+
+        kept = self.receive({"experiment_project_code": "E-UPD", "pm": "新PM"})
+        self.assertEqual(kept.status_code, 200, kept.text)
+        self.assertEqual(kept.json()["data"]["attachment_count"], 1)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(DiscoveryAffinityDetection, order_id).pm, "新PM")
+        self.assertEqual(self.db.query(DiscoveryAffinityFile).filter_by(removed_at=None).one().original_name, "新.pdf")
+
+        created = self.receive({"experiment_project_code": "E-NEW", "target_name": "另一单"})
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertNotEqual(created.json()["data"]["id"], order_id)
+        self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 2)
+
     def test_receive_ignores_empty_files_text(self):
         res = self.client.post(
             BASE + "/receive", headers=self.token_headers(),
@@ -284,6 +330,7 @@ class AffinityTests(DbTestCase):
         schedule = dict(
             id=row["id"], version=row["version"], started_at="2026-12-18 23:30", ended_at="2026-12-19 01:00",
             experiment_owner="李紫燕", experiment_progress="未开始", experimenter="测试人员",
+            notebook_no="NB-排班", instrument="仪器一",
             experiment_project_category="8K", repeat=True, remark="备注",
         )
         for invalid in ({"ended_at": None}, {"ended_at": "2026-12-17 09:00"}, {"experiment_progress": "未知"}):
@@ -301,6 +348,7 @@ class AffinityTests(DbTestCase):
         self.assertEqual(row["estimated_duration"], "1.5 h")
         self.assertTrue(row["repeat"])
         self.assertEqual(row["remark"], "备注")
+        self.assertEqual((row["notebook_no"], row["instrument"]), ("NB-排班", "仪器一"))
         self.assertEqual(row["order_attachments"], [order])
         files = row["experiment_result"]
         self.assertEqual(len(files), 4)

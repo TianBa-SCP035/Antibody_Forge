@@ -260,6 +260,51 @@ def create_order(
     return _commit_files(db, row, "order", files, actor)
 
 
+def receive_external(
+    db: Session, values: dict, files: list, created_by: str | None, created_by_set: bool,
+) -> dict:
+    """有实验项目编号且库中已存在时更新该单，否则新建。更新时未传的字段保持原值。"""
+    if len(files) > MAX_FILES:
+        raise ValueError("订单附件最多 20 个")
+    if values.get("ordered_at") and values["ordered_at"].year < 1000:
+        raise ValueError("下单时间不合法")
+    code = values.get("experiment_project_code")
+    if isinstance(code, str):
+        code = code.strip() or None
+        values["experiment_project_code"] = code
+    row = None
+    if code:
+        row = db.scalar(
+            select(Order).where(Order.experiment_project_code == code)
+            .order_by(Order.id.desc()).with_for_update().execution_options(populate_existing=True)
+        )
+    if row is None:
+        return create_order(db, dict(values), files, created_by or "", external_order=True)
+    if "target_name" in values:
+        row.target_name = values["target_name"] or ""
+    for field, value in values.items():
+        if field != "target_name":
+            setattr(row, field, value)
+    if created_by_set:
+        row.created_by = created_by or ""
+    row.version += 1
+    if not files:
+        try:
+            db.flush()
+            item = _serialize(db, [row])[0]
+            db.commit()
+            return item
+        except Exception:
+            db.rollback()
+            raise
+    now = datetime.now()
+    for file in db.scalars(select(Attachment).where(
+        Attachment.detection_id == row.id, Attachment.kind == "order", Attachment.removed_at.is_(None)
+    )):
+        file.removed_at = now
+    return _commit_oss_paths(db, row, files, created_by or row.created_by)
+
+
 def save_results(
     db: Session, row_id: int, version: int, remove_ids: list[int], files: list[UploadFile], actor: str
 ) -> dict:

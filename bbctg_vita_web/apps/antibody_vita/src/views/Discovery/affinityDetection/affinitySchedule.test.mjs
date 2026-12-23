@@ -157,6 +157,8 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
       assert.equal(values.version, 2)
       assert.equal(values.estimated_duration, undefined)
       assert.equal(values.ended_at, '2026-12-19 01:00')
+      assert.equal(values.notebook_no, null)
+      assert.equal(values.instrument, null)
       return { ...values, version: 3, estimated_duration: '1.5 h' }
     },
     emit(event, row, values) {
@@ -164,6 +166,9 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
       Object.assign(row, values)
     },
   })
+  assert.deepEqual(Array.from(form.fields, field => field.label), [
+    '实验负责人', '实验人员', '记录本号', '使用仪器', '实验项目分类', '实验进度',
+  ])
   assert.deepEqual(Array.from(form.fields.filter(field => field.options), f => f.label), ['实验负责人', '实验项目分类', '实验进度'])
   const owner = form.fields.find(field => field.key === 'experiment_owner')
   assert.equal(new Set(owner.options).size, 11)

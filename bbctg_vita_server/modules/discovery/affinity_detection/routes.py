@@ -103,6 +103,8 @@ class ScheduleRequest(BaseModel):
         "李紫燕", "徐佳乐", "都璐珩", "黄志诚", "王磊", "李天懿", "刘盼盼", "申钰", "谢名姣", "赵翊彤", "杨芯怡"
     ] | None
     experimenter: str | None = Field(max_length=255)
+    notebook_no: str | None = Field(default=None, max_length=128)
+    instrument: str | None = Field(default=None, max_length=128)
     experiment_progress: Literal["未开始", "进行中", "已完成", "已暂停", "已终止"] | None
     experiment_project_category: Literal["T200", "8K", "Fortebio", "Carterra", "体外活性", "Gator"] | None
     repeat: bool
@@ -149,7 +151,7 @@ def create_order() -> dict:
 
 @receive_router.post(
     "/receive",
-    summary="外部系统新增亲和力检测订单",
+    summary="外部系统接收亲和力检测订单",
     dependencies=[audit(AuditAction("discovery.affinity_detection.receive", "接收亲和力检测订单", "create", "affinity_detection"))],
     openapi_extra={
         "parameters": [{"in": "header", "name": CALLBACK_TOKEN_HEADER, "required": True, "schema": {"type": "string"}}],
@@ -164,7 +166,7 @@ def create_order() -> dict:
     },
 )
 async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict:
-    """须携带专用令牌，无需登录。20 个业务字段均选填。files 以 Text 传 JSON。每次成功均新增一条。"""
+    """须携带专用令牌，无需登录。20 个业务字段均选填。files 以 Text 传 JSON。有实验项目编号且已存在则更新，否则新建。"""
     # 鉴权通过后才解析附件；限定字段名和个数，避免调用方传错名称却静默丢失附件。
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise HTTPException(status_code=415, detail="请使用 multipart/form-data 提交订单")
@@ -185,8 +187,8 @@ async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict
                 field = ".".join(map(str, error["loc"])) or "data"
                 raise ValueError(f"{field}: {error['msg']}") from exc
             item = await run_in_threadpool(
-                service.create_order, db, order.model_dump(exclude={"created_by"}), files,
-                order.created_by or "", external_order=True,
+                service.receive_external, db, order.model_dump(exclude={"created_by"}, exclude_unset=True), files,
+                order.created_by, "created_by" in order.model_fields_set,
             )
     except StarletteHTTPException as exc:
         detail = str(exc.detail)
@@ -206,7 +208,9 @@ async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict
 
 @router.post("/schedule", dependencies=[require("discovery.affinity_detection.schedule", audit="保存亲和力检测排班")])
 def save_schedule(data: ScheduleRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.save_schedule(db, data.id, data.version, data.model_dump(exclude={"id", "version"})))
+    return success(service.save_schedule(
+        db, data.id, data.version, data.model_dump(exclude={"id", "version"}, exclude_unset=True),
+    ))
 
 
 @router.post("/results", dependencies=[require("discovery.affinity_detection.result", audit="保存亲和力实验结果")])

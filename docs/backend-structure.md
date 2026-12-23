@@ -162,4 +162,6 @@ repository/
 
 外部下单的 20 个业务字段均选填，包含靶点名称和创建人。仅传附件时可省略 `data`，无附件时省略 `files`。`data={}` 也会创建订单。缺少 `target_name`、`created_by` 时保留空字符串；缺少 `ordered_at` 时取接收时间。其余文本、数字、布尔字段约束见 `/openapi.json` 中该接口的 `data.contentSchema`。不接受排班、结果、记录 ID 或版本。`fileName` 只收压缩包、Excel、Word、PDF，最多 20 个。页面不再提供本地新增。
 
-订单写入 `discovery_affinity_detection`，附件只把 OSS 路径和原文件名写入 `discovery_affinity_file`，不落本地磁盘。下载订单附件时由后端按保存的路径去 OSS 取文件：完整 `http(s)` 地址直接访问，相对路径或 `oss://` 路径拼到 `AFFINITY_OSS_BASE_URL`。实验结果仍保存在 `repository/uploads/affinity-detection/`。任一附件路径不合法则整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。每次成功都新增，不按项目编号去重；超时先在亲和力检测页面核对，不能盲目重发。
+传入非空 `experiment_project_code` 且库中已有相同编号时，更新该编号下最新一条订单：只改本次传入的订单字段，未传字段保持原值，排班和实验结果不动。本次传了 `files` 时替换订单附件，未传则保留原附件。没有该编号或未传编号时新建。同一编号若历史上有多条，更新最新一条。
+
+订单写入 `discovery_affinity_detection`，附件只把 OSS 路径和原文件名写入 `discovery_affinity_file`，不落本地磁盘。下载订单附件时由后端按保存的路径去 OSS 取文件：完整 `http(s)` 地址直接访问，相对路径或 `oss://` 路径拼到 `AFFINITY_OSS_BASE_URL`。实验结果仍保存在 `repository/uploads/affinity-detection/`。任一附件路径不合法则整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。超时先在亲和力检测页面核对该实验项目编号，不能盲目重发。

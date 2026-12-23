@@ -24,6 +24,8 @@ const fields = [
     filterable: true,
   },
   { key: 'experimenter', label: '实验人员' },
+  { key: 'notebook_no', label: '记录本号', maxlength: 128 },
+  { key: 'instrument', label: '使用仪器', maxlength: 128 },
   {
     key: 'experiment_project_category',
     label: '实验项目分类',
@@ -125,7 +127,7 @@ defineExpose({ open })
           <ElOption v-if="field.options.length" label="请选择" value="" />
           <ElOption v-for="option in field.options" :key="option" :label="option" :value="option" />
         </ElSelect>
-        <ElInput v-else v-model="draft[field.key]" maxlength="255" />
+        <ElInput v-else v-model="draft[field.key]" :maxlength="field.maxlength || 255" />
       </ElFormItem>
       <ElFormItem label="是否重复" class="wide">
         <ElRadioGroup v-model="draft.repeat">

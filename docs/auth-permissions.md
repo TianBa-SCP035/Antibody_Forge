@@ -109,7 +109,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 **Labillion 回调** `POST /api/mega-automation/labillion/callback` **无需登录**（镁伽服务器推送）；路由不挂权限依赖，进入业务处理后恒返回 HTTP 200。来源校验可选：配置 `LABILLION_CALLBACK_TOKEN`（请求头 `X-Callback-Token`）或 `LABILLION_CALLBACK_IPS` 后，不满足的请求返回 401 / 403，不进业务处理；设备回传 `POST /api/order-experiment/sync` 同理，对应 `ORDER_SYNC_TOKEN` / `ORDER_SYNC_IPS`。实现见 `modules/auth/external.py`，配置说明见 [deploy.md](./deploy.md)。
 
-**亲和力检测外部下单** `POST /api/discovery/affinity-detection/receive` 校验请求头 `X-Callback-Token`（`AFFINITY_RECEIVE_TOKEN` 未配置时拒绝接收），无需登录，也不校验来源 IP。操作审计为「接收亲和力检测订单」。上游传入的 `created_by` 是业务创建人，不代表登录身份；附件以 Text 传 JSON，字段为 `fileName` 和 `filePath`，下载时再按路径去 OSS 取文件。接收令牌不授予列表、下载、排班或上传实验结果权限。页面本地新增已关闭，`/create` 拒绝建单。
+**亲和力检测外部下单** `POST /api/discovery/affinity-detection/receive` 校验请求头 `X-Callback-Token`（`AFFINITY_RECEIVE_TOKEN` 未配置时拒绝接收），无需登录，也不校验来源 IP。操作审计为「接收亲和力检测订单」。上游传入的 `created_by` 是业务创建人，不代表登录身份；实验项目编号已存在则更新该单，否则新建。附件以 Text 传 JSON，字段为 `fileName` 和 `filePath`，下载时再按路径去 OSS 取文件。接收令牌不授予列表、下载、排班或上传实验结果权限。页面本地新增已关闭，`/create` 拒绝建单。
 
 **主动状态同步** `POST .../sync-labillion-status` 使用 `mega.page.flow_work_order`（与详情只读同级），供详情页进入时拉取镁伽最新状态；不登记人员权限动作映射，审计操作名为「同步镁伽状态」，实际数据变化仍由通用审计自动记录。
 
@@ -147,7 +147,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.package_stats.material` | action | 上传分包统计材料信息。只登记，不进角色包。须同时具 `discovery.page.package_stats`。只能上传、删除材料信息，不能填催加急、没有功能抗体需要开免疫、处理人，不能改预期、课题状态，不能单行刷新 |
 | `discovery.page.affinity_detection` | page | 查看亲和力检测列表和排班，加密下载订单附件、实验结果。以下三项操作均须同时具备此权限 |
 | `discovery.affinity_detection.create` | action | 原页面新增权限。本地新增已关闭，接口拒绝建单 |
-| `discovery.affinity_detection.schedule` | action | 保存亲和力检测排班、实验进度和备注 |
+| `discovery.affinity_detection.schedule` | action | 保存亲和力检测排班、记录本号、使用仪器、实验进度和备注 |
 | `discovery.affinity_detection.result` | action | 上传或移除当前订单的实验结果，不可移除订单附件 |
 | `discovery.page.flow_detection` | page | 查看流式检测预览页，不授予「流式待检测」访问权限 |
 | `discovery.page.synthesis_progress` | page | 合成与验证列表与外部订单比对 |

@@ -1,10 +1,14 @@
 <script>
 import { useUserStore } from '@vben/stores';
 import { Edit, Plus } from '@element-plus/icons-vue';
-import { ElButton, ElDialog, ElEmpty, ElMessage, ElMessageBox, ElTable, ElTableColumn } from 'element-plus';
+import {
+  ElButton, ElDatePicker, ElDialog, ElEmpty, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect,
+  ElTable, ElTableColumn, ElUpload,
+} from 'element-plus';
 
 import {
-  deletePhageRecord, downloadPhageFile, fetchPhageWorkbench, handoffPhageDisplay, listPhageRecords,
+  createPhageRecord, deletePhageLibrary, deletePhageRecord, downloadPhageFile, fetchPhageWorkbench, handoffPhageDisplay,
+  listPhageRecords, relocatePhageExperiment, savePhageLibrary, updatePhageRecord,
   PHAGE_CREATE, PHAGE_DELETE, PHAGE_EDIT, PHAGE_HANDOFF, PHAGE_PAGE,
 } from '#/api/discoveryPhage';
 import { DISCOVERY_WORKBENCH_PAGE } from '#/api/discoveryWorkbench';
@@ -21,8 +25,9 @@ import { hasAccessCode } from '#/utils/accessCode';
 
 import { EDITOR_SECTIONS } from '../workbench/discoveryColumns';
 import {
-  experimentViewColumns, libraryColumns, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
-  phageGroups, phageHeaderColumns, phageRow, phageRows, phageViewRows, sourceColumns, splitProjectStatus,
+  experimentColumns, experimentViewColumns, hasExperiment, libraryColumns, phageColumns, phageColumnValues,
+  phageDetailSections, phageDetailValue, phageDraft, phageFileDraft, phageGroups, phageHeaderColumns, phageRow, phageRows,
+  phageViewRows, removedFileIndices, sourceColumns, splitProjectStatus,
 } from './phageColumns';
 import PhageCreateDialog from './PhageCreateDialog.vue';
 import PhageEditDialog from './PhageEditDialog.vue';
@@ -30,14 +35,14 @@ import PhageEditDialog from './PhageEditDialog.vue';
 export default {
   name: 'DiscoveryPhage',
   components: {
-    ElButton, ElDialog, ElEmpty, ElTable, ElTableColumn,
+    ElButton, ElDatePicker, ElDialog, ElEmpty, ElForm, ElFormItem, ElInput, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload,
     PhageCreateDialog, PhageEditDialog, WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
     WorkbenchKeywordFilter, WorkbenchPageHeader, WorkbenchTableCard,
   },
   mixins: [workbenchHeaderMenuMixin],
   setup() {
     return {
-      Edit, Plus, sourceColumns, libraryColumns, experimentViewColumns, phageDetailValue, splitProjectStatus,
+      Edit, Plus, sourceColumns, libraryColumns, experimentColumns, experimentViewColumns, phageDetailValue, splitProjectStatus,
       userStore: useUserStore(),
       headerMenuColumns: phageHeaderColumns,
     };
@@ -49,7 +54,15 @@ export default {
       libraryHandoffs: {},
       groups: [],
       groupDialog: null,
+      libraryDrafts: [],
+      librarySaving: false,
       experimentViewKey: null,
+      experimentDrafts: [],
+      editingExperimentId: null,
+      experimentSaving: false,
+      experimentSequence: 0,
+      draggingExperimentId: null,
+      dropLibraryKey: null,
       rows: [],
       upload: null,
       loading: false,
@@ -73,6 +86,17 @@ export default {
     },
     experimentView() {
       return this.experimentViewKey && this.groups.find(group => group.key === this.experimentViewKey);
+    },
+    experimentSections() {
+      const group = this.experimentView;
+      if (!group) return [];
+      if (!group.builds.length) {
+        return [{
+          key: 'source', flat: true, library_code: '', effective_library_size: '', library_completed_at: '',
+          records: group.experiments,
+        }];
+      }
+      return group.entries;
     },
     detailIndex() {
       return this.rows.findIndex(row => row.id === this.detailId);
@@ -141,7 +165,12 @@ export default {
   },
   deactivated() {
     this.groupDialog = null;
+    this.libraryDrafts = [];
     this.experimentViewKey = null;
+    this.experimentDrafts = [];
+    this.editingExperimentId = null;
+    this.draggingExperimentId = null;
+    this.dropLibraryKey = null;
     this.editingGroup = null;
     this.detailId = null;
   },
@@ -172,15 +201,342 @@ export default {
       this.closeHeaderMenu();
       this.getList(1);
     },
+    libraryMoment(value) {
+      const text = String(value ?? '').trim();
+      return /^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text} 00:00:00` : text;
+    },
+    resetLibraryDrafts() {
+      this.libraryDrafts = (this.activeGroup?.builds ?? []).map(build => ({
+        key: build.key,
+        handoffId: build.handoffId ?? null,
+        recordIds: build.records.map(row => row.id),
+        library_code: build.library_code || '',
+        effective_library_size: build.effective_library_size || '',
+        library_completed_at: this.libraryMoment(build.library_completed_at),
+        original: {
+          library_code: build.library_code || '',
+          effective_library_size: build.effective_library_size || '',
+          library_completed_at: this.libraryMoment(build.library_completed_at),
+        },
+        isNew: false,
+      }));
+    },
     openGroup(key, mode) {
       this.closeHeaderMenu();
       if (mode.key === 'experiments') {
         this.groupDialog = null;
+        this.libraryDrafts = [];
         this.experimentViewKey = key;
+        this.experimentDrafts = [];
+        this.editingExperimentId = null;
+        this.draggingExperimentId = null;
+        this.dropLibraryKey = null;
         return;
       }
       this.experimentViewKey = null;
       this.groupDialog = { key, mode };
+      this.resetLibraryDrafts();
+    },
+    addLibraryDraft() {
+      if (!this.canCreate || this.librarySaving) return;
+      this.libraryDrafts.push({
+        key: `new:${this.libraryDrafts.length + 1}:${Date.now()}`,
+        handoffId: null,
+        recordIds: [],
+        library_code: '',
+        effective_library_size: '',
+        library_completed_at: '',
+        original: null,
+        isNew: true,
+      });
+    },
+    libraryGroup() {
+      return this.activeGroup && this.fullGroup(this.activeGroup.source);
+    },
+    async saveLibraryDrafts() {
+      const group = this.libraryGroup();
+      if (!group || this.librarySaving) return;
+      const codes = this.libraryDrafts.map(row => row.library_code.trim()).filter(Boolean);
+      if (new Set(codes).size !== codes.length) {
+        ElMessage.warning('建库编号不能重复');
+        return;
+      }
+      this.librarySaving = true;
+      try {
+        for (const draft of this.libraryDrafts) {
+          const current = this.libraryGroup();
+          if (!current) return;
+          const values = {
+            library_code: draft.library_code.trim(),
+            effective_library_size: draft.effective_library_size.trim(),
+            library_completed_at: this.libraryMoment(draft.library_completed_at),
+          };
+          if (draft.isNew) {
+            if (!this.canCreate) continue;
+            if (!values.library_code && !values.effective_library_size && !values.library_completed_at) continue;
+            if (!String(current.source.project_code ?? '').trim()) {
+              ElMessage.warning('请填写来源');
+              return;
+            }
+            const data = new FormData();
+            data.append('payload', JSON.stringify({
+              ...Object.fromEntries(sourceColumns.map(({ field }) => [field, String(current.source[field] ?? '')])),
+              ...values,
+            }));
+            await createPhageRecord(data);
+            await this.loadRecords();
+            continue;
+          }
+          if (!this.canEdit) continue;
+          if (draft.original
+            && values.library_code === draft.original.library_code
+            && values.effective_library_size === draft.original.effective_library_size
+            && values.library_completed_at === draft.original.library_completed_at) continue;
+          await savePhageLibrary({
+            record_id: current.source.id,
+            revisions: Object.fromEntries(current.records.map(item => [item.id, item.revision])),
+            library_revisions: current.libraryRevisions,
+            record_ids: draft.recordIds,
+            handoff_id: draft.handoffId,
+            ...values,
+          });
+          await this.loadRecords();
+        }
+        this.resetLibraryDrafts();
+        ElMessage.success('已保存文库构建数据');
+      } catch {
+        await this.loadRecords();
+        this.resetLibraryDrafts();
+      } finally {
+        this.librarySaving = false;
+      }
+    },
+    async removeLibraryDraft(draft, index) {
+      if (draft.isNew) {
+        this.libraryDrafts.splice(index, 1);
+        return;
+      }
+      const group = this.libraryGroup();
+      if (!group || !this.canDelete || this.librarySaving || this.loading) return;
+      try {
+        const confirmed = await ElMessageBox.confirm('是否删除该条文库构建数据？', '删除', {
+          type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消',
+          confirmButtonClass: 'el-button--danger', closeOnClickModal: false,
+        });
+        if (confirmed !== 'confirm' || !this.canDelete) return;
+      } catch {
+        return;
+      }
+      this.librarySaving = true;
+      try {
+        await deletePhageLibrary(group.source.id, {
+          revisions: Object.fromEntries(group.records.map(item => [item.id, item.revision])),
+          library_revisions: group.libraryRevisions,
+          record_ids: draft.recordIds,
+          handoff_id: draft.handoffId,
+        });
+        await this.loadRecords();
+        if (this.activeGroup) this.resetLibraryDrafts();
+        else this.groupDialog = null;
+        ElMessage.success('已删除该条文库构建数据');
+      } catch {
+        // 请求失败时保留当前弹窗，接口错误由拦截器提示。
+      } finally {
+        this.librarySaving = false;
+      }
+    },
+    originalRecord(id) {
+      return this.records.find(row => row.id === id);
+    },
+    experimentDraft(record) {
+      return {
+        key: ++this.experimentSequence,
+        record,
+        values: phageDraft(record),
+        files: phageFileDraft(record?.files),
+      };
+    },
+    startExperimentEdit(row) {
+      if (!this.canEdit || !this.upload || this.experimentSaving) return;
+      this.editingExperimentId = row.id;
+      this.experimentDrafts = [
+        ...this.experimentDrafts.filter(item => !item.record),
+        this.experimentDraft(this.originalRecord(row.id) ?? row),
+      ];
+    },
+    cancelExperimentEdit() {
+      this.editingExperimentId = null;
+      this.experimentDrafts = this.experimentDrafts.filter(item => !item.record);
+    },
+    addExperimentDraft(section) {
+      if (!this.canCreate || !this.upload || this.experimentSaving) return;
+      this.editingExperimentId = null;
+      this.experimentDrafts.push({ ...this.experimentDraft(), sectionKey: section.key });
+    },
+    removeExperimentDraft(key) {
+      this.experimentDrafts = this.experimentDrafts.filter(item => item.key !== key);
+    },
+    experimentPayload(draft, section) {
+      const data = new FormData();
+      const values = {};
+      const removed = {};
+      const original = phageDraft(draft.record);
+      for (const { field, attachment } of experimentColumns) {
+        if (!attachment) {
+          const value = draft.values[field]?.trim() ?? '';
+          if (!draft.record || value !== original[field]) values[field] = value;
+          continue;
+        }
+        const files = draft.files[field] ?? [];
+        const indices = removedFileIndices(draft.record?.files[field] ?? [], files);
+        if (indices.length) removed[field] = indices;
+        for (const { raw, uid } of files) {
+          if (uid !== undefined && uid < 0) continue;
+          if (!raw || !this.upload.extensions[field]?.some(ext => raw.name.toLowerCase().endsWith(ext))) {
+            throw new Error(`附件格式不支持：${raw?.name ?? ''}`);
+          }
+          if (!raw.size || raw.size > this.upload.max_bytes) throw new Error(`附件为空或超出大小限制：${raw.name}`);
+          data.append(field, raw);
+        }
+      }
+      let record = draft.record && this.originalRecord(draft.record.id);
+      if (!record) {
+        const group = this.experimentView && this.fullGroup(this.experimentView.source);
+        const build = group?.builds.find(item => item.key === section.key);
+        const blank = (build?.records ?? group?.records ?? []).find(row => !hasExperiment(row) && (
+          section.flat
+            ? !row.library_code && !row.effective_library_size && !row.library_completed_at
+            : true
+        ));
+        if (blank && !this.experimentDrafts.some(item => item.record?.id === blank.id)) record = this.originalRecord(blank.id);
+        if (!record) {
+          if (!this.canCreate) throw new Error('补充多条记录需要新增噬菌体记录权限');
+          for (const { field } of sourceColumns) values[field] = String(group?.source[field] ?? '');
+          if (section.library_code) values.library_code = section.library_code;
+        } else if (section.library_code && !record.library_code) {
+          values.library_code = section.library_code;
+        }
+      }
+      if (record) {
+        if (!Object.keys(values).length && !Object.keys(removed).length && !Array.from(data.keys()).length) return null;
+        data.append('record_id', String(record.id));
+        data.append('revision', record.revision);
+        data.append('removed', JSON.stringify(removed));
+      } else if (!Object.keys(values).some(key => !sourceColumns.some(column => column.field === key) && values[key])
+        && !Array.from(data.keys()).length) {
+        return null;
+      }
+      data.append('payload', JSON.stringify(values));
+      return { data, record };
+    },
+    async saveExperiment(draft, section) {
+      if (!this.upload || this.experimentSaving) return;
+      let change;
+      try {
+        change = this.experimentPayload(draft, section);
+      } catch (error) {
+        ElMessage.warning(error.message);
+        return;
+      }
+      if (!change) {
+        this.editingExperimentId = null;
+        this.removeExperimentDraft(draft.key);
+        return;
+      }
+      this.experimentSaving = true;
+      try {
+        const saved = await (change.record ? updatePhageRecord(change.data) : createPhageRecord(change.data));
+        this.applyEdits([saved]);
+        this.editingExperimentId = null;
+        this.removeExperimentDraft(draft.key);
+        ElMessage.success('已保存噬菌体产生数据');
+      } catch {
+        // 请求拦截器显示错误，保留表单供重试。
+      } finally {
+        this.experimentSaving = false;
+      }
+    },
+    statusChoices(row, options) {
+      const current = row.values.project_status;
+      return current && !options.includes(current) ? [current, ...options] : options;
+    },
+    startExperimentDrag(row, entry, event) {
+      if (!this.canEdit || this.experimentSaving || entry.flat || this.editingExperimentId === row.id) {
+        event.preventDefault();
+        return;
+      }
+      this.draggingExperimentId = row.id;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', String(row.id));
+    },
+    endExperimentDrag() {
+      this.draggingExperimentId = null;
+      this.dropLibraryKey = null;
+    },
+    allowLibraryDrop(entry, event) {
+      if (!this.draggingExperimentId || entry.flat) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      this.dropLibraryKey = entry.key;
+    },
+    allowSourceDrop(event) {
+      if (!this.draggingExperimentId) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      this.dropLibraryKey = 'source';
+    },
+    leaveLibraryDrop(entry, event) {
+      if (event.currentTarget.contains(event.relatedTarget)) return;
+      if (this.dropLibraryKey === entry.key) this.dropLibraryKey = null;
+    },
+    leaveSourceDrop(event) {
+      if (event.currentTarget.contains(event.relatedTarget)) return;
+      if (this.dropLibraryKey === 'source') this.dropLibraryKey = null;
+    },
+    async relocateExperiment(id, library) {
+      const record = this.originalRecord(id);
+      if (!record || !this.canEdit || this.experimentSaving) return;
+      this.experimentSaving = true;
+      try {
+        const { updated } = await relocatePhageExperiment(record.id, {
+          revision: record.revision,
+          library_code: library?.library_code ?? '',
+          effective_library_size: library?.effective_library_size ?? '',
+          library_completed_at: library ? this.libraryMoment(library.library_completed_at) : '',
+        });
+        this.applyEdits(updated);
+        ElMessage.success(library ? '已关联到该文库构建数据' : '已挂到当前来源下');
+      } catch {
+        // 请求拦截器显示错误。
+      } finally {
+        this.experimentSaving = false;
+      }
+    },
+    async dropExperimentOnLibrary(entry) {
+      const id = this.draggingExperimentId;
+      this.draggingExperimentId = null;
+      this.dropLibraryKey = null;
+      if (!id || entry.flat) return;
+      if (entry.key === 'unassigned') {
+        await this.relocateExperiment(id, null);
+        return;
+      }
+      if (!String(entry.library_code ?? '').trim()) {
+        ElMessage.warning('该文库暂无建库编号，不能关联');
+        return;
+      }
+      const record = this.originalRecord(id);
+      if (record && String(record.library_code ?? '').trim() === String(entry.library_code).trim()) return;
+      await this.relocateExperiment(id, entry);
+    },
+    async dropExperimentOnSource() {
+      const id = this.draggingExperimentId;
+      this.draggingExperimentId = null;
+      this.dropLibraryKey = null;
+      if (!id) return;
+      const record = this.originalRecord(id);
+      if (!record || (!record.library_code && !record.effective_library_size && !record.library_completed_at)) return;
+      await this.relocateExperiment(id, null);
     },
     fullGroup(row) {
       // 编辑和删除都要展示完整来源，避免筛选后遗漏同组的其他文库或记录。
@@ -533,9 +889,24 @@ export default {
           　共 {{ experimentView.experiments.length }} 条
         </p>
       </div>
-      <ElEmpty v-if="!experimentView.entries.length" description="暂无文库构建数据和噬菌体产生数据" />
-      <section v-for="(entry, i) in experimentView.entries" :key="entry.key" class="phage-master">
-        <header>
+      <div
+        v-if="canEdit && draggingExperimentId"
+        class="phage-detach"
+        :class="{ 'is-drop': dropLibraryKey === 'source' }"
+        @dragover="allowSourceDrop"
+        @dragleave="leaveSourceDrop"
+        @drop.prevent="dropExperimentOnSource"
+      >拖到这里，挂到当前来源下</div>
+      <section
+        v-for="(entry, i) in experimentSections"
+        :key="entry.key"
+        class="phage-master"
+        :class="{ 'is-flat': entry.flat, 'is-drop': dropLibraryKey === entry.key }"
+        @dragover="allowLibraryDrop(entry, $event)"
+        @dragleave="leaveLibraryDrop(entry, $event)"
+        @drop.prevent="dropExperimentOnLibrary(entry)"
+      >
+        <header v-if="!entry.flat">
           <strong v-if="entry.key === 'unassigned'">未关联建库的噬菌体产生数据</strong>
           <template v-else>
             <strong>文库构建数据 {{ i + 1 }}</strong>
@@ -543,11 +914,88 @@ export default {
               {{ column.label }}：{{ entry[column.field] || (column.field === 'library_code' ? '暂无编号' : '—') }}
             </span>
           </template>
+          <ElButton
+            v-if="canCreate"
+            type="primary"
+            plain
+            size="small"
+            :disabled="!upload || experimentSaving"
+            @click="addExperimentDraft(entry)"
+          >新增噬菌体产生数据</ElButton>
         </header>
-        <p v-if="!entry.records.length" class="detail-message">暂无噬菌体产生数据</p>
-        <article v-for="(row, j) in entry.records" :key="row.id">
-          <strong>噬菌体产生数据 {{ entry.key === 'unassigned' ? j + 1 : `${i + 1}.${j + 1}` }}</strong>
-          <dl class="phage-fields">
+        <div v-else-if="canCreate" class="phage-record-actions">
+          <ElButton
+            type="primary"
+            plain
+            size="small"
+            :disabled="!upload || experimentSaving"
+            @click="addExperimentDraft(entry)"
+          >新增噬菌体产生数据</ElButton>
+        </div>
+        <p v-if="canEdit && !entry.flat" class="detail-message">
+          {{ entry.key === 'unassigned' ? '可拖到文库构建数据中关联' : '可将产生数据拖到其他文库，或拖出后挂到当前来源下' }}
+        </p>
+        <p v-if="!entry.records.length && !experimentDrafts.some(item => item.sectionKey === entry.key)" class="detail-message">
+          暂无噬菌体产生数据
+        </p>
+        <article
+          v-for="(row, j) in entry.records"
+          :key="row.id"
+          :class="{ 'is-dragging': draggingExperimentId === row.id }"
+          :draggable="canEdit && !entry.flat && editingExperimentId !== row.id"
+          @dragstart="startExperimentDrag(row, entry, $event)"
+          @dragend="endExperimentDrag"
+        >
+          <strong>噬菌体产生数据 {{ entry.flat || entry.key === 'unassigned' ? j + 1 : `${i + 1}.${j + 1}` }}</strong>
+          <ElForm
+            v-if="editingExperimentId === row.id"
+            class="phage-edit-form"
+            label-position="top"
+            :disabled="experimentSaving"
+            @submit.prevent
+          >
+            <ElFormItem v-for="column in experimentColumns" :key="column.field" :label="column.label">
+              <ElUpload
+                v-if="column.attachment"
+                v-model:file-list="experimentDrafts.find(item => item.record?.id === row.id).files[column.field]"
+                :accept="upload.extensions[column.field]?.join(',')"
+                :auto-upload="false"
+                :limit="upload.max_files"
+                :disabled="experimentSaving"
+                multiple
+              >
+                <ElButton>选择文件</ElButton>
+              </ElUpload>
+              <ElDatePicker
+                v-else-if="column.date || column.datetime"
+                v-model="experimentDrafts.find(item => item.record?.id === row.id).values[column.field]"
+                :type="column.datetime ? 'datetime' : 'date'"
+                :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
+                :placeholder="`请选择${column.label}`"
+              />
+              <ElSelect
+                v-else-if="column.options"
+                v-model="experimentDrafts.find(item => item.record?.id === row.id).values[column.field]"
+                clearable
+                :placeholder="`请选择${column.label}`"
+              >
+                <ElOption
+                  v-for="option in statusChoices(experimentDrafts.find(item => item.record?.id === row.id), column.options || [])"
+                  :key="option"
+                  :label="option"
+                  :value="option"
+                />
+              </ElSelect>
+              <ElInput
+                v-else
+                v-model="experimentDrafts.find(item => item.record?.id === row.id).values[column.field]"
+                clearable
+                :maxlength="column.maxLength ?? 1000"
+                :placeholder="`请输入${column.label}`"
+              />
+            </ElFormItem>
+          </ElForm>
+          <dl v-else class="phage-fields">
             <div v-for="column in experimentViewColumns(row.project_status)" :key="column.field">
               <dt>{{ column.label }}</dt>
               <dd>
@@ -565,7 +1013,22 @@ export default {
               </dd>
             </div>
           </dl>
-          <div v-if="canHandoff || canDelete" class="phage-record-actions">
+          <div v-if="editingExperimentId === row.id" class="phage-record-actions">
+            <ElButton :disabled="experimentSaving" @click="cancelExperimentEdit">取消</ElButton>
+            <ElButton
+              type="primary"
+              :loading="experimentSaving"
+              @click="saveExperiment(experimentDrafts.find(item => item.record?.id === row.id), entry)"
+            >保存</ElButton>
+          </div>
+          <div v-else-if="canEdit || canHandoff || canDelete" class="phage-record-actions">
+            <ElButton
+              v-if="canEdit"
+              type="primary"
+              size="small"
+              :disabled="!upload || experimentSaving"
+              @click="startExperimentEdit(row)"
+            >编辑</ElButton>
             <ElButton
               v-if="canHandoff"
               type="success"
@@ -582,6 +1045,49 @@ export default {
             >删除</ElButton>
           </div>
         </article>
+        <article v-for="draft in experimentDrafts.filter(item => !item.record && item.sectionKey === entry.key)" :key="draft.key">
+          <strong>新增噬菌体产生数据</strong>
+          <ElForm class="phage-edit-form" label-position="top" :disabled="experimentSaving" @submit.prevent>
+            <ElFormItem v-for="column in experimentColumns" :key="column.field" :label="column.label">
+              <ElUpload
+                v-if="column.attachment"
+                v-model:file-list="draft.files[column.field]"
+                :accept="upload.extensions[column.field]?.join(',')"
+                :auto-upload="false"
+                :limit="upload.max_files"
+                multiple
+              >
+                <ElButton>选择文件</ElButton>
+              </ElUpload>
+              <ElDatePicker
+                v-else-if="column.date || column.datetime"
+                v-model="draft.values[column.field]"
+                :type="column.datetime ? 'datetime' : 'date'"
+                :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
+                :placeholder="`请选择${column.label}`"
+              />
+              <ElSelect
+                v-else-if="column.options"
+                v-model="draft.values[column.field]"
+                clearable
+                :placeholder="`请选择${column.label}`"
+              >
+                <ElOption v-for="option in column.options" :key="option" :label="option" :value="option" />
+              </ElSelect>
+              <ElInput
+                v-else
+                v-model="draft.values[column.field]"
+                clearable
+                :maxlength="column.maxLength ?? 1000"
+                :placeholder="`请输入${column.label}`"
+              />
+            </ElFormItem>
+          </ElForm>
+          <div class="phage-record-actions">
+            <ElButton :disabled="experimentSaving" @click="removeExperimentDraft(draft.key)">取消</ElButton>
+            <ElButton type="primary" :loading="experimentSaving" @click="saveExperiment(draft, entry)">保存</ElButton>
+          </div>
+        </article>
       </section>
       <div v-if="canDelete" class="phage-view-actions">
         <ElButton type="danger" :disabled="loading || !!deleting" @click="confirmSourceDelete">删除</ElButton>
@@ -590,7 +1096,7 @@ export default {
     <ElDialog
       :model-value="!!activeGroup"
       :title="groupDialog?.mode.label"
-      width="min(800px, 94vw)"
+      width="min(920px, 94vw)"
       align-center
       destroy-on-close
       @update:model-value="groupDialog = null"
@@ -599,10 +1105,10 @@ export default {
       <div v-if="activeGroup" class="phage-panel">
         <p class="group-summary">
           来源：{{ activeGroup.source.project_code || '—' }}　靶点：{{ activeGroup.source.target_name || '—' }}
-          　共 {{ activeGroup.builds.length }} 条
+          　共 {{ libraryDrafts.length }} 条
         </p>
         <ElTable
-          :data="activeGroup.builds"
+          :data="libraryDrafts"
           row-key="key"
           class="list-data-table"
           empty-text="暂无文库构建数据"
@@ -620,12 +1126,42 @@ export default {
             <template #header>
               <WorkbenchHeaderLabel :label="column.label" v-bind="headerMenuStates[column.field]" />
             </template>
-            <template #default="{ row }">{{ row[column.field] || '—' }}</template>
+            <template #default="{ row }">
+              <ElDatePicker
+                v-if="(canEdit || row.isNew) && column.datetime"
+                v-model="row[column.field]"
+                type="datetime"
+                value-format="YYYY-MM-DD HH:mm:ss"
+                :placeholder="`请选择${column.label}`"
+                :disabled="librarySaving"
+              />
+              <ElInput
+                v-else-if="canEdit || row.isNew"
+                v-model="row[column.field]"
+                :maxlength="column.maxLength ?? 64"
+                :disabled="librarySaving || (!canEdit && !row.isNew)"
+                :placeholder="`请输入${column.label}`"
+              />
+              <template v-else>{{ row[column.field] || '—' }}</template>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn v-if="canDelete || canCreate" label="操作" width="88" align="center" :show-overflow-tooltip="false">
+            <template #default="{ row, $index }">
+              <ElButton
+                v-if="row.isNew || canDelete"
+                link
+                type="danger"
+                :disabled="librarySaving"
+                @click="removeLibraryDraft(row, $index)"
+              >删除</ElButton>
+            </template>
           </ElTableColumn>
         </ElTable>
       </div>
       <template #footer>
+        <ElButton v-if="canCreate" :disabled="librarySaving" @click="addLibraryDraft">新增</ElButton>
         <ElButton @click="groupDialog = null">关闭</ElButton>
+        <ElButton v-if="canEdit || canCreate" type="primary" :loading="librarySaving" @click="saveLibraryDrafts">保存</ElButton>
       </template>
     </ElDialog>
     <WorkbenchDrawer
@@ -815,6 +1351,55 @@ export default {
 
 .phage-master + .phage-master {
   margin-top: 16px;
+}
+
+.phage-master.is-flat {
+  padding-top: 8px;
+  border: 0;
+  background: transparent;
+}
+
+.phage-master.is-drop,
+.phage-detach.is-drop {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-color-primary-light-9);
+}
+
+.phage-detach {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  color: var(--el-text-color-secondary);
+  border: 1px dashed var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
+}
+
+.phage-master article[draggable='true'] {
+  cursor: grab;
+}
+
+.phage-master article.is-dragging {
+  opacity: 0.55;
+}
+
+.phage-edit-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px 16px;
+}
+
+.phage-edit-form .el-form-item {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.phage-edit-form :deep(.el-date-editor),
+.phage-edit-form :deep(.el-form-item__content > div) {
+  width: 100%;
+}
+
+.phage-panel :deep(.el-date-editor),
+.phage-panel :deep(.el-input) {
+  width: 100%;
 }
 
 .phage-master header {

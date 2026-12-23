@@ -98,6 +98,8 @@ export function phageViewRows(records: PhageRecord[], libraries: Record<number, 
 interface LibraryGroup extends PhageLibrary {
   key: string;
   handoffSourceId?: number;
+  handoffId?: number;
+  handoffRevision?: string;
   records: PhageRecord[];
 }
 
@@ -147,7 +149,8 @@ export function phageGroups(
         const code = detail.library_code.trim();
         const buildKey = code ? `code:${code}` : `handoff:${detail.id}`;
         builds.set(buildKey, {
-          ...detail, key: buildKey, handoffSourceId: row.id, records: byLibrary.get(buildKey)?.records ?? [],
+          ...detail, key: buildKey, handoffSourceId: row.id, handoffId: detail.id, handoffRevision: detail.revision,
+          records: byLibrary.get(buildKey)?.records ?? [],
         });
       }
     }

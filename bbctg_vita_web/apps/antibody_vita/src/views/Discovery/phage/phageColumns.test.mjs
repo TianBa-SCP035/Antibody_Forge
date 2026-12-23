@@ -121,9 +121,20 @@ test('主表显示条数和操作，文库弹窗与产生数据整页分别展�
   assert.doesNotMatch(main, /删除/)
   assert.doesNotMatch(main, /记录展开|type="expand"|expand-row-keys|openForm\(row, true\)/)
   const dialog = template.match(/<ElDialog\s+:model-value="!!activeGroup"[\s\S]*?<\/ElDialog>/)[0]
-  assert.match(dialog, /activeGroup.builds/)
-  assert.doesNotMatch(dialog, /label="操作"/)
+  assert.match(dialog, /libraryDrafts/)
+  assert.match(dialog, /addLibraryDraft/)
+  assert.match(dialog, /saveLibraryDrafts/)
+  assert.match(dialog, /removeLibraryDraft/)
   const view = template.match(/<div v-else class="phage-view">[\s\S]*?(?=<ElDialog\s+:model-value="!!activeGroup")/)[0]
+  assert.match(view, /experimentSections/)
+  assert.match(view, /entry.flat/)
+  assert.match(view, /addExperimentDraft/)
+  assert.match(view, /startExperimentEdit/)
+  assert.match(view, /startExperimentDrag/)
+  assert.match(view, /dropExperimentOnLibrary/)
+  assert.match(view, /dropExperimentOnSource/)
+  assert.match(view, /挂到当前来源下/)
+  assert.match(view, /!entry.flat && editingExperimentId !== row.id/)
   assert.match(view, /文库构建数据[\s\S]*libraryColumns[\s\S]*噬菌体产生数据[\s\S]*experimentViewColumns\(row.project_status\)/)
   assert.match(view, /download\(row.id, column.field, index, name\)/)
   assert.match(view, /返回列表/)
@@ -150,7 +161,7 @@ function editDialog(group, api = {}) {
   }).errors, [])
   const header = source.match(/<header>[\s\S]*?<\/header>/)[0]
   assert.match(header, /文库构建数据[\s\S]*libraryColumns/)
-  assert.doesNotMatch(header, /ElButton|@click|v-model/)
+  assert.doesNotMatch(header.match(/<template v-if="section.build">[\s\S]*?<\/template>/)[0], /ElButton|@click|v-model/)
   const heading = source.match(/<div class="row-heading">[\s\S]*?<\/div>/)[0]
   assert.match(heading, /噬菌体产生数据[\s\S]*j === section.rows.length - 1[\s\S]*:icon="Plus"[\s\S]*@click="addRow\(section\)"/)
   assert.match(source, /v-model:file-list="row.files\[column.field\]"/)
@@ -792,6 +803,34 @@ test('编辑取消后重开恢复原值，保存只更新原记录', async () =>
   assert.deepEqual(original.files.detection_qc, ['a.pdf', 'b.pdf'])
 })
 
+test('没有文库时也可以追加产生数据，新记录只带入来源', async () => {
+  const original = { id: 1, revision: 'v1', project_code: 'P1', target_name: '甲', files: {} }
+  const [group] = phageGroups([original])
+  const calls = []
+  const editor = editDialog(group, {
+    updatePhageRecord: async data => {
+      calls.push(data)
+      return { ...original, ...JSON.parse(data.get('payload')), revision: 'v2' }
+    },
+    createPhageRecord: async data => {
+      calls.push(data)
+      return { id: 2, files: {}, ...JSON.parse(data.get('payload')) }
+    },
+    emit() {},
+  })
+  assert.equal(group.builds.length, 0)
+  editor.sections[0].rows[0].values.phage_code = 'A'
+  await editor.addRow(editor.sections[0])
+  editor.sections[0].rows[1].values.phage_code = 'B'
+  await editor.submit()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].get('record_id'), '1')
+  assert.equal(calls[1].has('record_id'), false)
+  assert.equal(JSON.parse(calls[1].get('payload')).project_code, 'P1')
+  assert.equal(JSON.parse(calls[1].get('payload')).phage_code, 'B')
+  assert.equal('library_code' in JSON.parse(calls[1].get('payload')), false)
+})
+
 test('没有建库数据的单条记录也按新编辑弹窗展示产生数据', () => {
   const original = { id: 1, revision: 'v1', project_code: 'P1', target_name: '甲', files: {} }
   const [group] = phageGroups([original])
@@ -801,7 +840,8 @@ test('没有建库数据的单条记录也按新编辑弹窗展示产生数据',
   assert.equal(editor.sections[0].build, undefined)
   assert.equal(editor.sections[0].rows[0].record.id, 1)
   const source = readFileSync(new URL('PhageEditDialog.vue', import.meta.url), 'utf8')
-  assert.match(source, /未关联建库的记录/)
+  assert.match(source, /噬菌体产生数据/)
+  assert.doesNotMatch(source, /暂不能追加噬菌体产生数据|请先补齐建库编号/)
   assert.match(source, /v-for="column in experimentColumns"/)
   assert.doesNotMatch(source, /v-for="column in phageColumns"|ngs_round|ngs_qc|单克隆测序质控|NGS送测淘洗轮数|NGS交接日期|NGS质控结论/)
   assert.deepEqual(experimentColumns.map(column => column.label), [

@@ -794,3 +794,77 @@ class PhageTests(DbTestCase):
         response = self.create()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["data"]["files"], {"detection_qc": [], "sequencing_qc": []})
+
+    def test_library_popup_can_save_and_delete_without_dropping_experiments(self):
+        source = self.create(target_name="甲").json()["data"]
+        library = self.create(target_name="甲", library_code="L1", effective_library_size="旧值",
+                              library_completed_at="2026-12-01 08:00:00", phage_code="A1").json()["data"]
+        sibling = self.create(target_name="甲", library_code="L1", phage_code="A2").json()["data"]
+        revisions = {row["id"]: row["revision"] for row in (source, library, sibling)}
+        save = {
+            "record_id": source["id"], "revisions": revisions, "library_revisions": {},
+            "record_ids": [library["id"], sibling["id"]], "handoff_id": None,
+            "library_code": "L9", "effective_library_size": "新值",
+            "library_completed_at": "2026-12-20 09:30:00",
+        }
+        self.assertEqual(self.client.post(f"{BASE}/library/save", json=save).status_code, 403)
+        self.permissions.append("discovery.phage.edit")
+        saved = self.client.post(f"{BASE}/library/save", json=save)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        updated = {row["id"]: row for row in saved.json()["data"]["updated"]}
+        self.assertEqual(updated[library["id"]]["library_code"], "L9")
+        self.assertEqual(updated[sibling["id"]]["effective_library_size"], "新值")
+        self.assertEqual(updated[library["id"]]["phage_code"], "A1")
+        self.db.expire_all()
+        items = {row["id"]: row for row in self.client.get(f"{BASE}/list").json()["data"]["items"]}
+        self.assertEqual(items[sibling["id"]]["library_completed_at"], "2026-12-20 09:30:00")
+        delete_body = {
+            "revisions": {row_id: row["revision"] for row_id, row in items.items() if row_id in revisions},
+            "library_revisions": {}, "record_ids": [library["id"], sibling["id"]], "handoff_id": None,
+        }
+        self.assertEqual(self.client.post(f"{BASE}/{source['id']}/library-delete", json=delete_body).status_code, 403)
+        self.permissions.append("discovery.phage.delete")
+        deleted = self.client.post(f"{BASE}/{source['id']}/library-delete", json=delete_body)
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.db.expire_all()
+        left = {row["id"]: row for row in self.client.get(f"{BASE}/list").json()["data"]["items"]}
+        self.assertEqual(left[library["id"]]["phage_code"], "A1")
+        self.assertEqual(left[library["id"]]["library_code"], "")
+        self.assertEqual(left[sibling["id"]]["phage_code"], "A2")
+        self.assertEqual(left[source["id"]]["project_code"], "P1")
+        only = self.create(target_name="乙", library_code="L2").json()["data"]
+        only_delete = self.client.post(f"{BASE}/{only['id']}/library-delete", json={
+            "revisions": {only["id"]: only["revision"]}, "library_revisions": {},
+            "record_ids": [only["id"]], "handoff_id": None,
+        })
+        self.assertEqual(only_delete.status_code, 200, only_delete.text)
+        kept = self.db.get(DiscoveryPhage, only["id"])
+        self.assertIsNotNone(kept)
+        self.assertIsNone(kept.library_code)
+        bare = self.create(target_name="丙", phage_code="C1").json()["data"]
+        self.assertEqual(bare["library_code"], "")
+        self.assertEqual(bare["phage_code"], "C1")
+        linked = self.update(bare, library_code="L3", effective_library_size="库容",
+                             library_completed_at="2026-12-21 10:00:00")
+        self.assertEqual(linked.status_code, 200, linked.text)
+        saved = linked.json()["data"]
+        self.assertEqual((saved["phage_code"], saved["library_code"], saved["effective_library_size"]),
+                         ("C1", "L3", "库容"))
+        moved = self.client.post(f"{BASE}/{saved['id']}/relocate", json={
+            "revision": saved["revision"], "library_code": "", "effective_library_size": "", "library_completed_at": "",
+        })
+        self.assertEqual(moved.status_code, 200, moved.text)
+        payload = moved.json()["data"]
+        detached = next(row for row in payload["updated"] if row["id"] == saved["id"])
+        self.assertEqual((detached["phage_code"], detached["library_code"]), ("C1", ""))
+        self.assertEqual(payload["created"]["library_code"], "L3")
+        self.assertEqual(payload["created"]["phage_code"], "")
+        other = self.create(target_name="丙", library_code="L4", phage_code="C2").json()["data"]
+        shifted = self.client.post(f"{BASE}/{detached['id']}/relocate", json={
+            "revision": detached["revision"], "library_code": "L4",
+            "effective_library_size": "", "library_completed_at": "",
+        })
+        self.assertEqual(shifted.status_code, 200, shifted.text)
+        self.assertEqual(shifted.json()["data"]["created"], None)
+        self.assertEqual(next(row for row in shifted.json()["data"]["updated"] if row["id"] == detached["id"])["library_code"], "L4")
+        self.assertEqual(self.db.get(DiscoveryPhage, other["id"]).library_code, "L4")

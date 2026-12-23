@@ -50,9 +50,10 @@ for (const build of props.group.builds) {
   sections.value.push({ build, rows });
 }
 if (unassigned.length) sections.value.push({ rows: unassigned });
+if (!sections.value.length && props.canCreate) sections.value.push({ rows: [draftRow()] });
 
 async function addRow(section: Section) {
-  if (!props.canCreate || !section.build?.library_code || saving.value) return;
+  if (!props.canCreate || saving.value) return;
   const row = draftRow();
   section.rows.push(row);
   await nextTick();
@@ -88,9 +89,8 @@ function prepare(row: Row, build: Build | undefined, available: Map<number, Phag
 
   let record = row.record;
   if (!record) {
-    if (!build?.library_code) throw new Error('请先补齐建库编号');
-    values.library_code = build.library_code;
-    if (build.handoffSourceId) {
+    if (build?.library_code) values.library_code = build.library_code;
+    if (build?.handoffSourceId) {
       record = available.get(build.handoffSourceId);
       available.delete(build.handoffSourceId);
     }
@@ -168,22 +168,33 @@ async function submit() {
               {{ column.label }}：{{ section.build[column.field as keyof Build] || '—' }}
             </span>
           </template>
-          <strong v-else>未关联建库的记录</strong>
+          <strong v-else>噬菌体产生数据</strong>
+          <ElButton
+            v-if="canCreate && !section.rows.length"
+            type="primary"
+            plain
+            circle
+            size="small"
+            :icon="Plus"
+            :disabled="saving"
+            aria-label="添加噬菌体产生数据"
+            title="添加一条噬菌体产生数据"
+            @click="addRow(section)"
+          />
         </header>
-        <p v-if="section.build && !section.build.library_code" class="note">该文库暂无建库编号，暂不能追加噬菌体产生数据。</p>
-        <p v-else-if="!section.rows.length" class="note">暂无产生数据，补充新记录需要新增权限。</p>
+        <p v-if="!section.rows.length" class="note">暂无产生数据，补充新记录需要新增权限。</p>
         <article v-for="(row, j) in section.rows" :key="row.key" :data-row="row.key">
           <div class="row-heading">
-            <strong>噬菌体产生数据 {{ i + 1 }}.{{ j + 1 }}</strong>
+            <strong>噬菌体产生数据 {{ section.build ? `${i + 1}.${j + 1}` : j + 1 }}</strong>
             <ElButton
-              v-if="canCreate && section.build?.library_code && j === section.rows.length - 1"
+              v-if="canCreate && j === section.rows.length - 1"
               type="primary"
               plain
               circle
               size="small"
               :icon="Plus"
               :disabled="saving"
-              :aria-label="`添加噬菌体产生数据（建库编号 ${section.build.library_code}）`"
+              :aria-label="section.build?.library_code ? `添加噬菌体产生数据（建库编号 ${section.build.library_code}）` : '添加噬菌体产生数据'"
               title="添加一条噬菌体产生数据"
               @click="addRow(section)"
             />

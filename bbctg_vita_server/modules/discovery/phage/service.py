@@ -335,6 +335,229 @@ def update_record(
     return _save(db, row, uploads, removals)
 
 
+def _locked_group(
+    db: Session, record_id: int, revisions: dict[int, str], library_revisions: dict[int, str],
+) -> tuple[list[DiscoveryPhage], list[DiscoveryPhageLibrary]]:
+    source = db.get(DiscoveryPhage, record_id)
+    if source is None:
+        raise NotFoundError("噬菌体记录不存在")
+
+    def group_key(row: DiscoveryPhage) -> tuple:
+        return tuple(getattr(row, key) or "" for key in SOURCE_FIELDS)
+
+    key = group_key(source)
+    query = select(DiscoveryPhage)
+    if source.project_code:
+        target = DiscoveryPhage.target_name
+        query = query.where(
+            DiscoveryPhage.project_code == source.project_code,
+            target == source.target_name if source.target_name else (target.is_(None) | (target == "")),
+        )
+    else:
+        query = query.where(DiscoveryPhage.id == record_id)
+    locked = db.scalars(query.order_by(DiscoveryPhage.id).with_for_update().execution_options(populate_existing=True))
+    rows = [row for row in locked if group_key(row) == key]
+    _resolve_legacy_status(db, rows)
+    if record_id not in revisions or {row.id: _record(row)["revision"] for row in rows} != revisions:
+        raise ConflictError(CONFLICT_MESSAGE)
+    details = db.scalars(select(DiscoveryPhageLibrary).where(
+        DiscoveryPhageLibrary.phage_id.in_(revisions.keys()),
+    ).order_by(DiscoveryPhageLibrary.id).with_for_update().execution_options(populate_existing=True)).all()
+    if {detail.id: _library_revision(detail) for detail in details} != library_revisions:
+        raise ConflictError("文库构建数据已变化，请刷新后重试")
+    return rows, list(details)
+
+
+def _library_values(library_code: str, effective_library_size: str, library_completed_at: str) -> dict:
+    return _fields(json.dumps({
+        "library_code": library_code,
+        "effective_library_size": effective_library_size,
+        "library_completed_at": library_completed_at,
+    }))
+
+
+def _has_experiment(row: DiscoveryPhage) -> bool:
+    return any(getattr(row, field) for field in EXPERIMENT_FIELDS)
+
+
+def save_library(
+    db: Session, record_id: int, *, revisions: dict[int, str], library_revisions: dict[int, str],
+    record_ids: list[int], handoff_id: int | None, library_code: str, effective_library_size: str,
+    library_completed_at: str,
+) -> dict:
+    """改一条文库构建数据。同编号的产生数据一起改，交接快照同步更新。"""
+    values = _library_values(library_code, effective_library_size, library_completed_at)
+    rows, details = _locked_group(db, record_id, revisions, library_revisions)
+    selected = set(record_ids)
+    if len(selected) != len(record_ids) or not selected.issubset(revisions):
+        raise ValueError("文库构建数据范围不正确")
+    detail = next((item for item in details if item.id == handoff_id), None) if handoff_id else None
+    if handoff_id and detail is None:
+        raise ValueError("文库构建数据范围不正确")
+    if not selected and detail is None:
+        raise ValueError("请选择要修改的文库构建数据")
+    code = (values.get("library_code") or "").strip()
+    if code:
+        others = [
+            row for row in rows
+            if row.id not in selected and (row.library_code or "").strip() == code
+        ]
+        other_details = [
+            item for item in details
+            if item.id != handoff_id and (item.library_code or "").strip() == code
+        ]
+        if others or other_details:
+            raise ValueError("建库编号不能重复")
+    updated = []
+    for row in rows:
+        if row.id not in selected:
+            continue
+        for key, value in values.items():
+            setattr(row, key, value)
+        updated.append(_record(row))
+    if detail is not None:
+        detail.library_code = values.get("library_code") or None
+        detail.effective_library_size = values.get("effective_library_size") or None
+        completed = values.get("library_completed_at")
+        detail.library_completed_at = completed.strftime("%Y-%m-%d") if completed else None
+    db.commit()
+    handoff = None
+    if detail is not None:
+        handoff = {
+            "id": detail.id,
+            "revision": _library_revision(detail),
+            "library_code": detail.library_code or "",
+            "effective_library_size": detail.effective_library_size or "",
+            "library_completed_at": detail.library_completed_at or "",
+            "phage_id": detail.phage_id,
+        }
+    return {"updated": updated, "handoff": handoff}
+
+
+def _library_identity(row: DiscoveryPhage) -> tuple[str, str, str]:
+    completed = row.library_completed_at.strftime("%Y-%m-%d %H:%M:%S") if row.library_completed_at else ""
+    return ((row.library_code or "").strip(), row.effective_library_size or "", completed)
+
+
+def _library_still_present(
+    rows: list[DiscoveryPhage], details: list[DiscoveryPhageLibrary], identity: tuple[str, str, str], skip_id: int,
+) -> bool:
+    code, size, completed = identity
+    if not (code or size or completed):
+        return True
+    if code and any(detail.phage_id and (detail.library_code or "").strip() == code for detail in details):
+        return True
+    for row in rows:
+        if row.id == skip_id:
+            continue
+        current = _library_identity(row)
+        if code and current[0] == code:
+            return True
+        if not code and current == identity:
+            return True
+    return False
+
+
+def relocate_experiment(
+    db: Session, record_id: int, revision: str, *, library_code: str, effective_library_size: str,
+    library_completed_at: str, created_by: str,
+) -> dict:
+    """把一条产生数据改挂到目标文库；文库字段都空时改挂回主表来源。原库没有其他挂载时另留一条建库记录。"""
+    row, _ = _checked_source(db, record_id, revision, "{}")
+    if not _has_experiment(row):
+        raise ValueError("只能移动噬菌体产生数据")
+    if library_code.strip() or effective_library_size.strip() or library_completed_at.strip():
+        if not library_code.strip():
+            raise ValueError("该文库暂无建库编号，不能关联")
+        values = _library_values(library_code.strip(), effective_library_size, library_completed_at)
+    else:
+        values = {"library_code": None, "effective_library_size": None, "library_completed_at": None}
+    previous = _library_identity(row)
+
+    def group_key(item: DiscoveryPhage) -> tuple:
+        return tuple(getattr(item, key) or "" for key in SOURCE_FIELDS)
+
+    key = group_key(row)
+    query = select(DiscoveryPhage)
+    if row.project_code:
+        target = DiscoveryPhage.target_name
+        query = query.where(
+            DiscoveryPhage.project_code == row.project_code,
+            target == row.target_name if row.target_name else (target.is_(None) | (target == "")),
+        )
+    else:
+        query = query.where(DiscoveryPhage.id == record_id)
+    locked = db.scalars(query.order_by(DiscoveryPhage.id).with_for_update().execution_options(populate_existing=True))
+    rows = [item for item in locked if group_key(item) == key]
+    current = next(item for item in rows if item.id == record_id)
+    if _record(current)["revision"] != revision:
+        raise ConflictError(CONFLICT_MESSAGE)
+    details = list(db.scalars(select(DiscoveryPhageLibrary).where(
+        DiscoveryPhageLibrary.phage_id.in_([item.id for item in rows]),
+    ).with_for_update()))
+    for field, value in values.items():
+        setattr(current, field, value)
+    updated = [_record(current)]
+    created = None
+    if not _library_still_present(rows, details, previous, current.id):
+        kept = DiscoveryPhage(
+            **{field: getattr(current, field) for field in SOURCE_FIELDS},
+            library_code=previous[0] or None,
+            effective_library_size=previous[1] or None,
+            library_completed_at=datetime.strptime(previous[2], "%Y-%m-%d %H:%M:%S") if previous[2] else None,
+            created_by=created_by,
+        )
+        db.add(kept)
+        db.flush()
+        created = _record(kept)
+        updated.append(created)
+    db.commit()
+    return {"updated": updated, "created": created}
+
+
+def delete_library(
+    db: Session, record_id: int, *, revisions: dict[int, str], library_revisions: dict[int, str],
+    record_ids: list[int], handoff_id: int | None,
+) -> dict:
+    """删除一条文库构建数据。产生数据保留；没有其他记录时只清掉建库字段。"""
+    rows, details = _locked_group(db, record_id, revisions, library_revisions)
+    selected = set(record_ids)
+    if len(selected) != len(record_ids) or not selected.issubset(revisions):
+        raise ValueError("文库构建数据范围不正确")
+    detail = next((item for item in details if item.id == handoff_id), None) if handoff_id else None
+    if handoff_id and detail is None:
+        raise ValueError("文库构建数据范围不正确")
+    if not selected and detail is None:
+        raise ValueError("请选择要删除的文库构建数据")
+    if detail is not None:
+        db.delete(detail)
+        db.flush()
+    keep_ids = {row.id for row in rows if row.id not in selected}
+    removed_ids = []
+    cleared = []
+    for row in rows:
+        if row.id not in selected:
+            continue
+        if _has_experiment(row) or not keep_ids:
+            cleared.append(row)
+            keep_ids.add(row.id)
+        else:
+            removed_ids.append(row.id)
+    if not keep_ids:
+        raise ValueError("不能删除来源下的最后一条记录")
+    updated = []
+    for row in cleared:
+        row.library_code = None
+        row.effective_library_size = None
+        row.library_completed_at = None
+        updated.append(_record(row))
+    for row in rows:
+        if row.id in removed_ids:
+            db.delete(row)
+    db.commit()
+    return {"removed_ids": removed_ids, "updated": updated, "handoff_id": handoff_id}
+
+
 def delete_record(
     db: Session, record_id: int, *, mode: str, selected_ids: list[int],
     revisions: dict[int, str], library_revisions: dict[int, str],

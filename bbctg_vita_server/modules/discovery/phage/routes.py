@@ -79,6 +79,25 @@ def create_record(
     return success(service.create_record(db, payload, uploads, actor_name(user)))
 
 
+@router.post("/library/save", dependencies=[require("discovery.phage.edit", audit="编辑噬菌体文库构建数据")])
+def save_library(
+    record_id: int = Body(gt=0),
+    revisions: dict[int, str] = Body(min_length=1),
+    library_revisions: dict[int, str] = Body(),
+    record_ids: list[int] = Body(),
+    handoff_id: int | None = Body(default=None),
+    library_code: str = Body(default="", max_length=64),
+    effective_library_size: str = Body(default="", max_length=64),
+    library_completed_at: str = Body(default="", max_length=32),
+    db: Session = Depends(get_db),
+) -> dict:
+    return success(service.save_library(
+        db, record_id, revisions=revisions, library_revisions=library_revisions, record_ids=record_ids,
+        handoff_id=handoff_id, library_code=library_code, effective_library_size=effective_library_size,
+        library_completed_at=library_completed_at,
+    ))
+
+
 @router.post("/update", dependencies=[require("discovery.phage.edit", audit="编辑噬菌体记录")])
 def update_record(
     record_id: int = Form(gt=0),
@@ -91,6 +110,37 @@ def update_record(
 ) -> dict:
     uploads = {"detection_qc": detection_qc, "sequencing_qc": sequencing_qc}
     return success(service.update_record(db, record_id, revision, payload, uploads, removed))
+
+
+@router.post("/{record_id}/relocate", dependencies=[require("discovery.phage.edit", audit="调整噬菌体产生数据所属文库")])
+def relocate_experiment(
+    record_id: int = Path(gt=0),
+    revision: str = Body(min_length=64, max_length=64),
+    library_code: str = Body(default="", max_length=64),
+    effective_library_size: str = Body(default="", max_length=64),
+    library_completed_at: str = Body(default="", max_length=32),
+    db: Session = Depends(get_db),
+    user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(service.relocate_experiment(
+        db, record_id, revision, library_code=library_code, effective_library_size=effective_library_size,
+        library_completed_at=library_completed_at, created_by=actor_name(user),
+    ))
+
+
+@router.post("/{record_id}/library-delete", dependencies=[require("discovery.phage.delete", audit="删除噬菌体文库构建数据")])
+def delete_library(
+    record_id: int = Path(gt=0),
+    revisions: dict[int, str] = Body(min_length=1),
+    library_revisions: dict[int, str] = Body(),
+    record_ids: list[int] = Body(),
+    handoff_id: int | None = Body(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    return success(service.delete_library(
+        db, record_id, revisions=revisions, library_revisions=library_revisions,
+        record_ids=record_ids, handoff_id=handoff_id,
+    ))
 
 
 @router.post("/{record_id}/delete", dependencies=[require("discovery.phage.delete", audit="删除噬菌体记录")])

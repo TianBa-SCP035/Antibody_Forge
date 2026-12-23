@@ -81,6 +81,44 @@ export function deletePhageRecord(id: number, data: {
   return requestClient.post<{ removed_ids: number[]; updated: PhageRecord[] }>(`/discovery/phage/${id}/delete`, data);
 }
 
+export function savePhageLibrary(data: {
+  record_id: number;
+  revisions: Record<number, string>;
+  library_revisions: Record<number, string>;
+  record_ids: number[];
+  handoff_id: number | null;
+  library_code: string;
+  effective_library_size: string;
+  library_completed_at: string;
+}) {
+  return requestClient.post<{
+    updated: PhageRecord[];
+    handoff: (PhageLibrary & { id: number; revision: string; phage_id: number }) | null;
+  }>('/discovery/phage/library/save', data);
+}
+
+export function deletePhageLibrary(id: number, data: {
+  revisions: Record<number, string>;
+  library_revisions: Record<number, string>;
+  record_ids: number[];
+  handoff_id: number | null;
+}) {
+  return requestClient.post<{ removed_ids: number[]; updated: PhageRecord[]; handoff_id: number | null }>(
+    `/discovery/phage/${id}/library-delete`, data,
+  );
+}
+
+export function relocatePhageExperiment(id: number, data: {
+  revision: string;
+  library_code: string;
+  effective_library_size: string;
+  library_completed_at: string;
+}) {
+  return requestClient.post<{ updated: PhageRecord[]; created: PhageRecord | null }>(
+    `/discovery/phage/${id}/relocate`, data,
+  );
+}
+
 export function downloadPhageFile(id: number, field: string, index: number, name: string) {
   return downloadFile(`/api/discovery/phage/files/${id}/${field}/${index}`, name);
 }

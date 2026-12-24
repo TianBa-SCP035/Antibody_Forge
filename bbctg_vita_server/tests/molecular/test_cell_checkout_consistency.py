@@ -24,18 +24,18 @@ class CellCheckoutConsistencyTests(DbTestCase):
             MolecularCellCheckoutItem(request_id=1, cell_bank_id=1, box_location="hidden"),
         ])
         self.db.commit()
-        args = dict(db=self.db, context=SimpleNamespace(allows=lambda _: False), scope=frozenset({"A"}))
+        args = dict(db=self.db, context=SimpleNamespace(allows=lambda _: False))
         query = {"status": "待审核", "page": 99, "limit": 50}
         with patch.object(service, "closed_checkout_exclusion", return_value=MolecularCellCheckoutRequest.id != 203):
             legacy = routes.cell_checkout_list_get(status="待审核", **args)["data"]
             self.assertEqual(set(legacy), {"items"})
-            self.assertEqual([row["id"] for row in legacy["items"]], list(range(201, 1, -1)))
+            self.assertEqual([row["id"] for row in legacy["items"]], list(range(202, 2, -1)))
             self.assertEqual(legacy, routes.cell_checkout_list(routes.CellCheckoutListRequest(status="待审核"), **args)["data"])
             page = routes.cell_checkout_list_get(**query, **args)["data"]
             self.assertEqual(page, routes.cell_checkout_list(routes.CellCheckoutListRequest(**query), **args)["data"])
-        self.assertEqual((page["total"], page["page"], page["limit"]), (201, 5, 50))
-        self.assertEqual([row["id"] for row in page["items"]], [1])
-        self.assertIsNone(page["items"][0]["items"][0]["box_location"])
+        self.assertEqual((page["total"], page["page"], page["limit"]), (202, 5, 50))
+        self.assertEqual([row["id"] for row in page["items"]], [2, 1])
+        self.assertIsNone(page["items"][1]["items"][0]["box_location"])
 
     def test_locked_read_refreshes_cached_pending_before_decision(self):
         cached = MolecularCellCheckoutRequest(id=1, request_no="R1", status="待审核")

@@ -29,9 +29,10 @@ function openDialog() {
   form.value?.clearValidate();
 }
 
-function setAddLibrary(value: boolean) {
-  addLibrary.value = value;
-  if (value && !libraries.value.length) libraries.value = [emptyLibrary()];
+function setAddLibrary(value: string | number | boolean | undefined) {
+  const enabled = Boolean(value);
+  addLibrary.value = enabled;
+  if (enabled && !libraries.value.length) libraries.value = [emptyLibrary()];
 }
 
 function addLibraryRow() {

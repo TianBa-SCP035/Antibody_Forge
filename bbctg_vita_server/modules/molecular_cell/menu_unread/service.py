@@ -32,7 +32,6 @@ from modules.molecular_cell.permissions import (
     INBOUND_READ,
     MRNA_CHECKOUT_READ,
     MRNA_CHECKOUT_REVIEW_PERMISSION,
-    library_type_scope,
 )
 from utils.clock import now_local
 
@@ -94,8 +93,7 @@ def counts(db: Session, context: UserContext) -> dict[str, int]:
         )
         result.update(db.execute(stmt).all())
     if "library_inbound" in managed:
-        scope = library_type_scope(context.permissions, context.is_superuser)
-        result["library_inbound"] = _count_library_inbound(db, scope)
+        result["library_inbound"] = _count_library_inbound(db, None)
     if "cell_checkout" in managed:
         kinds = [_KIND_CELL]
         if context.holds(MRNA_CHECKOUT_REVIEW_PERMISSION):

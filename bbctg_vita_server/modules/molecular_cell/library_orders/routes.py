@@ -575,7 +575,6 @@ def cell_checkout_list_get(
     status: Annotated[str | None, Query(max_length=16)] = None,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
     page: Annotated[int | None, Query(ge=1)] = None,
     limit: Annotated[int | None, Query(ge=1, le=cell_checkout.MAX_REQUESTS)] = None,
 ) -> dict:
@@ -583,7 +582,7 @@ def cell_checkout_list_get(
         cell_checkout.list_requests(
             db,
             {"status": status, "page": page, "limit": limit},
-            scope,
+            None,
             include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
             closed=_checkout_closed(context),
         )
@@ -595,13 +594,12 @@ def cell_checkout_list(
     data: CellCheckoutListRequest | None = None,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
     return success(
         cell_checkout.list_requests(
             db,
             data.model_dump() if data else {},
-            scope,
+            None,
             include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
             closed=_checkout_closed(context),
         )
@@ -618,12 +616,11 @@ def cell_checkout_export(
     data: CellCheckoutExportRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ):
     return cell_checkout.export_requests(
         db,
         data.ids,
-        scope,
+        None,
         include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
         closed=_checkout_closed(context),
     )
@@ -635,10 +632,9 @@ def cell_checkout_review(
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
     return success(cell_checkout.review(
-        db, data.id, data.approve, actor_name(current_user), data.note, scope, closed=_checkout_closed(context),
+        db, data.id, data.approve, actor_name(current_user), data.note, None, closed=_checkout_closed(context),
     ))
 
 
@@ -651,10 +647,9 @@ def cell_checkout_item_qc(
     data: CellCheckoutItemQcRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
     return success(cell_checkout.save_item_qc(
-        db, item_id, data.qc_result, data.qc_note, scope, closed=_checkout_closed(context),
+        db, item_id, data.qc_result, data.qc_note, None, closed=_checkout_closed(context),
     ))
 
 
@@ -667,9 +662,8 @@ def cell_checkout_item_qc_image_upload(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.add_item_qc_image(db, item_id, file, scope, closed=_checkout_closed(context)))
+    return success(cell_checkout.add_item_qc_image(db, item_id, file, None, closed=_checkout_closed(context)))
 
 
 @router.delete(
@@ -681,9 +675,8 @@ def cell_checkout_item_qc_image_delete(
     file_name: str,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.remove_item_qc_image(db, item_id, file_name, scope, closed=_checkout_closed(context)))
+    return success(cell_checkout.remove_item_qc_image(db, item_id, file_name, None, closed=_checkout_closed(context)))
 
 
 @router.get(
@@ -695,10 +688,9 @@ def cell_checkout_item_qc_image_get(
     file_name: str,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
     preview: PreviewHeader = False,
 ) -> Response:
-    path, name = cell_checkout.get_item_qc_image(db, item_id, file_name, scope, closed=_checkout_closed(context))
+    path, name = cell_checkout.get_item_qc_image(db, item_id, file_name, None, closed=_checkout_closed(context))
     return image_response(db, path, name, preview)
 
 
@@ -711,9 +703,8 @@ def cell_checkout_request_qc_image_upload(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.add_request_qc_image(db, request_id, file, scope, closed=_checkout_closed(context)))
+    return success(cell_checkout.add_request_qc_image(db, request_id, file, None, closed=_checkout_closed(context)))
 
 
 @router.delete(
@@ -725,9 +716,8 @@ def cell_checkout_request_qc_image_delete(
     file_name: str,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.remove_request_qc_image(db, request_id, file_name, scope, closed=_checkout_closed(context)))
+    return success(cell_checkout.remove_request_qc_image(db, request_id, file_name, None, closed=_checkout_closed(context)))
 
 
 @router.get(
@@ -739,10 +729,9 @@ def cell_checkout_request_qc_image_get(
     file_name: str,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
     preview: PreviewHeader = False,
 ) -> Response:
-    path, name = cell_checkout.get_request_qc_image(db, request_id, file_name, scope, closed=_checkout_closed(context))
+    path, name = cell_checkout.get_request_qc_image(db, request_id, file_name, None, closed=_checkout_closed(context))
     return image_response(db, path, name, preview)
 
 
@@ -914,9 +903,8 @@ def handoff_ngs_orders(
 def inbound_records(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(inbound.list_records(db, scope, closed=_inbound_closed(context)))
+    return success(inbound.list_records(db, None, closed=_inbound_closed(context)))
 
 
 @router.post("/inbound_images", dependencies=[require_holder(INBOUND_MANAGE_PERMISSION, audit="上传NGS入库图片")])
@@ -926,16 +914,14 @@ def upload_inbound_images(
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    del scope
     return success(
         inbound.upload_images(
             db,
             batch_key,
             files,
             uploaded_by=actor_name(current_user),
-            scope=_edit_scope(context),
+            scope=None,
             closed=_inbound_closed(context),
         )
     )
@@ -946,14 +932,12 @@ def delete_inbound_image(
     data: InboundImageDeleteRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    del scope
     return success(
         inbound.delete_image(
             db,
             data.id,
-            scope=_edit_scope(context),
+            scope=None,
             closed=_inbound_closed(context),
         )
     )
@@ -964,15 +948,13 @@ def delete_inbound_records(
     data: InboundDeleteRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    del scope
     return success(
         inbound.delete_records(
             db,
             batch_key=data.batch_key,
             inbound_id=data.id,
-            scope=_edit_scope(context),
+            scope=None,
             closed=_inbound_closed(context),
         )
     )
@@ -983,8 +965,7 @@ def download_inbound_image(
     image_id: int,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
-    scope: service.TypeScope = Depends(_type_scope),
     preview: PreviewHeader = False,
 ):
-    original_name, file_path = inbound.image_file(db, image_id, scope, closed=_inbound_closed(context))
+    original_name, file_path = inbound.image_file(db, image_id, None, closed=_inbound_closed(context))
     return image_response(db, file_path, original_name, preview)

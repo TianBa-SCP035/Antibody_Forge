@@ -370,7 +370,7 @@ class MenuUnreadTests(DbTestCase):
             5,
         )
 
-    def test_inbound_scope_applies_before_batch_count_and_missing_rows_count_separately(self):
+    def test_inbound_unread_ignores_library_type_scope_and_missing_rows_count_separately(self):
         keeper = user(1, "管理人", [
             PAGE["library"], "molecular.library_inbound.manage", "molecular.library.type.plate_single_cell",
         ])
@@ -381,9 +381,11 @@ class MenuUnreadTests(DbTestCase):
             service.remember_new(self.db, "library_inbound", row_id, scope_key="plate_single_cell")
         service.remember_new(self.db, "library_inbound", 5, scope_key="pooled_bcr")
         self.db.commit()
-        self.assertEqual(service.counts(self.db, keeper), {"library_inbound": 3})
+        self.assertEqual(service.counts(self.db, keeper), {"library_inbound": 4})
         service.forget_now(self.db, "library_inbound", [1])
-        self.assertEqual(service.counts(self.db, keeper), {"library_inbound": 2})
+        self.assertEqual(service.counts(self.db, keeper), {"library_inbound": 4})
+        service.forget_now(self.db, "library_inbound", [2])
+        self.assertEqual(service.counts(self.db, keeper), {"library_inbound": 3})
 
     def test_inbound_library_batch_images_hide_unread_until_the_batch_is_done(self):
         keeper = user(1, "石兆斌", [

@@ -4316,14 +4316,19 @@ class LibraryOrderTests(DbTestCase):
         )
 
         def batch_counts(context):
-            groups = order_routes.inbound_records(self.db, context, None)["data"]["groups"]
+            groups = order_routes.inbound_records(self.db, context)["data"]["groups"]
             return {
                 group["batch_key"]: len(group["items"])
                 for group in groups
                 if group.get("batch_key")
             }
 
+        keeper_with_plate_scope = actor(
+            "BJ2667",
+            [*keeper_perms, "molecular.library.type.plate_single_cell"],
+        )
         seen = batch_counts(keeper)
+        self.assertEqual(seen, batch_counts(keeper_with_plate_scope))
         self.assertEqual(seen["IB-261210-FEF62D"], 2)
         self.assertEqual(seen["IB-261214-BFD13F"], 5)
         self.assertEqual(seen["IB-261214-FE1372"], 12)
@@ -4423,14 +4428,13 @@ class LibraryOrderTests(DbTestCase):
                         self.db, image_key, [upload], scope=None, closed=order_routes._inbound_closed(ji),
                     )
 
-        listed = order_routes.inbound_records(self.db, keeper, None)["data"]["groups"]
+        listed = order_routes.inbound_records(self.db, keeper)["data"]["groups"]
         first_batch = next(group for group in listed if group["batch_key"] == "IB-261210-FEF62D")
-        removed = inbound.delete_records(
+        removed = order_routes.delete_inbound_records(
+            order_routes.InboundDeleteRequest(id=first_batch["items"][0]["inbound_id"]),
             self.db,
-            inbound_id=first_batch["items"][0]["inbound_id"],
-            scope=order_routes._edit_scope(keeper),
-            closed=order_routes._inbound_closed(keeper),
-        )
+            keeper_with_plate_scope,
+        )["data"]
         self.assertEqual(len(removed["deleted"]), 1)
         self.db.expire_all()
         reopened = self.db.get(MolecularLibraryOrder, removed["deleted"][0]["order_id"])
@@ -4506,15 +4510,14 @@ class LibraryOrderTests(DbTestCase):
             self.db, {"order_ids": [plate["id"]], "cell_bank_ids": [plate_bank["id"]]}, "石兆斌",
         )
 
-        keeper = actor("BJ2667", keeper_perms)
-        stranger = actor("BJ9999", [view])
+        keeper = actor("BJ2667", [*keeper_perms, "molecular.library.type.plate_single_cell"])
+        stranger = actor("BJ9999", [view, "molecular.library.type.plate_single_cell"])
         listed = {
             row["id"]
             for row in order_routes.cell_checkout_list(
                 order_routes.CellCheckoutListRequest(),
                 self.db,
                 keeper,
-                None,
             )["data"]["items"]
         }
         self.assertEqual(listed, {nano_request["id"], plate_request["id"]})
@@ -4524,7 +4527,6 @@ class LibraryOrderTests(DbTestCase):
                 order_routes.CellCheckoutListRequest(),
                 self.db,
                 stranger,
-                None,
             )["data"]["items"]
         }
         self.assertEqual(hidden, {plate_request["id"]})
@@ -4890,9 +4892,27 @@ class LibraryOrderRouteTests(unittest.TestCase):
         def uses_scope(dependant) -> bool:
             return any(dep.call is order_routes._type_scope or uses_scope(dep) for dep in dependant.dependencies)
 
+        # NGS 入库记录与出库审核独立于文库构建的建库类型范围（molecular.library.type.*），
+        # 其余所有文库构建接口（含一键入库、出库申请候选与提交）均须继续注入 _type_scope。
+        unscoped_paths = {
+            "/cell_checkout/list",
+            "/cell_checkout/export",
+            "/cell_checkout/review",
+            "/cell_checkout/items/{item_id}/qc",
+            "/cell_checkout/items/{item_id}/qc_images",
+            "/cell_checkout/items/{item_id}/qc_images/{file_name}",
+            "/cell_checkout/requests/{request_id}/qc_images",
+            "/cell_checkout/requests/{request_id}/qc_images/{file_name}",
+            "/inbound_records",
+            "/inbound_images",
+            "/inbound_image_delete",
+            "/inbound_delete",
+            "/inbound_images/{image_id}",
+        }
         routes = order_routes.router.routes
         self.assertTrue(routes)
-        self.assertEqual([route.path for route in routes if not uses_scope(route.dependant)], [])
+        actual_unscoped = {route.path for route in routes if not uses_scope(route.dependant)}
+        self.assertEqual(actual_unscoped, unscoped_paths)
 
     def test_qc_expected_payload_uses_file_manage_permission(self):
         self.assertTrue(

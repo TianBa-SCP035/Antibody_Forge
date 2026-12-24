@@ -173,8 +173,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.library.manage` | action | 文库构建模块管理人：删除、备注、把单细胞孔板交到转染、单行/一键交 NGS。不进角色包。没有按类型管理人码时，范围跟类型码走 |
 | `molecular.library.manage_type.plate_single_cell` | action | 只管理单细胞孔板（删除、交接转染、备注仅落在单细胞孔板）。不进角色包，总管理 `molecular.total_admin` 不按这个码收窄 |
 | `molecular.library.manage_type.phage_display` | action | 只管理噬菌体展示（删除、交接、备注仅落在噬菌体展示）。文库构建侧栏不显示未读。不进角色包。查看和普通工单编辑仍按类型码走，不影响其他已授权类型的普通内容编辑。总管理 `molecular.total_admin` 不按这个码收窄 |
-| `molecular.library_inbound.view` | action | 查看 NGS 入库记录与图片，遵守原有数据范围，不可传图、删单张图和删除入库记录 |
-| `molecular.cell_checkout.view` | action | 查看、导出细胞出库记录和预览质控图，不含冻存位置。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 按 `molecular.library.closed_types.*` 控制，只有查看码看不到未授权的这四类申请 |
+| `molecular.library_inbound.view` | action | 查看 NGS 入库记录与图片，不受 `molecular.library.type.*` 建库类型范围收窄（保密四类仍按 `closed_types.*` 控制），不可传图、删单张图和删除入库记录 |
+| `molecular.cell_checkout.view` | action | 查看、导出细胞出库记录和预览质控图，不含冻存位置，不受 `molecular.library.type.*` 建库类型范围收窄。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 按 `molecular.library.closed_types.*` 控制，只有查看码看不到未授权的这四类申请 |
 | `molecular.mrna.checkout.view` | action | 查看、导出 mRNA 出库记录，单独持有不含库位置 |
 | `molecular.library_inbound.manage` | action | 入库记录查看、传图、删单张图和删除入库记录；总管理 `molecular.total_admin` 同权。超管仅凭身份只能查看 |
 | `molecular.cell_checkout.manage` | action | 出库审核两个分区都能查看、导出；总管理 `molecular.total_admin` 及超管也可查看、导出。在出库审核页还能看见混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建不因此放开。审核仍只认各自实持的审核码；细胞冻存位置只给超管或细胞审核人 |

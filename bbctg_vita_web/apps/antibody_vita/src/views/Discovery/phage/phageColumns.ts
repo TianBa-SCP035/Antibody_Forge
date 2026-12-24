@@ -188,7 +188,7 @@ export function phageDetailSections(
       ...field, workbench: true, label: field.key === 'project_code' ? projectCodeLabel : field.label,
     }));
   const buildFields = recordFields('library_code', 'effective_library_size', 'library_completed_at');
-  const panningFields = recordFields('panning_antigen', 'panning_time', 'panning_io', 'positive_rate', 'detection_qc', 'project_status');
+  const panningFields = recordFields('phage_code', 'panning_antigen', 'panning_time', 'panning_io', 'positive_rate', 'detection_qc', 'project_status');
   const panningSections = (records: PhageRecord[], prefix: string) => records
     .filter(row => row.phage_code || panningFields.some(field => phageDetailValue(row, field.key) !== '—'))
     .map((row, index) => ({
@@ -203,12 +203,16 @@ export function phageDetailSections(
       ...children,
     ];
   });
+  const screeningFields = workbenchFields('筛选');
+  const scheduleFields = workbenchFields('日程');
   return [
     { title: '基本信息', fields: [...workbenchFields('项目'), ...recordFields('target_type')] },
     {
       title: '小鼠信息',
       fields: [...workbenchFields('小鼠'), ...recordFields('harvest_date', 'experiment_type', 'objective', 'project_level')],
     },
+    ...(screeningFields.length ? [{ title: '筛选信息', fields: screeningFields }] : []),
+    ...(scheduleFields.length ? [{ title: '日程信息', fields: scheduleFields }] : []),
     ...buildSections,
     ...panningSections(group?.unassigned ?? [], '未关联建库的淘洗信息 '),
   ];

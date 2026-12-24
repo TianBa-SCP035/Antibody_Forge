@@ -50,8 +50,8 @@ test('详情按基本、小鼠、建库、淘洗分组，补充字段取当前�
   const sections = phageDetailSections(EDITOR_SECTIONS, group)
   assert.equal(sections[0].fields.find(field => field.key === 'project_code').label, '来源')
   assert.equal(EDITOR_SECTIONS[0].fields.find(field => field.key === 'project_code').label, '项目编号')
-  assert.deepEqual(sections.map(section => section.title), ['基本信息', '小鼠信息', '建库信息 1', '淘洗信息 1.1'])
-  for (const [index, title] of ['项目', '小鼠'].entries()) {
+  assert.deepEqual(sections.map(section => section.title), ['基本信息', '小鼠信息', '筛选信息', '日程信息', '建库信息 1', '淘洗信息 1.1'])
+  for (const [index, title] of ['项目', '小鼠', '筛选', '日程'].entries()) {
     const expected = EDITOR_SECTIONS.find(section => section.title === title).fields
     assert.deepEqual(sections[index].fields.filter(field => field.workbench).map(field => field.key),
       expected.map(field => field.key))
@@ -59,9 +59,10 @@ test('详情按基本、小鼠、建库、淘洗分组，补充字段取当前�
   const local = phageDetailSections([], group)
   assert.deepEqual(local.map(section => section.fields.map(field => field.label)), [
     ['靶点类型'], ['剖鼠日期', '实验类型', '目标', '项目等级'], ['建库编号', '有效库容', '建库完成时间'],
-    ['淘洗抗原', '淘洗时间', '淘洗投入产出', '检测阳性率', '检测质控', '项目运行状态'],
+    ['噬菌体实验号', '淘洗抗原', '淘洗时间', '淘洗投入产出', '检测阳性率', '检测质控', '项目运行状态'],
   ])
-  assert.deepEqual(sections.map(section => section.fields.filter(field => !field.workbench)),
+  assert.deepEqual(sections.filter(section => !['筛选信息', '日程信息'].includes(section.title))
+    .map(section => section.fields.filter(field => !field.workbench)),
     local.map(section => section.fields))
   const row = phageRow({ files: { detection_qc: ['报告.pdf', '附件.zip'] } })
   assert.equal(phageDetailValue(row, 'detection_qc'), '报告.pdf、附件.zip')

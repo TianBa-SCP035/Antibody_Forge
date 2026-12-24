@@ -8,7 +8,7 @@ import { Plus } from '@element-plus/icons-vue';
 import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElOption, ElSelect, ElUpload } from 'element-plus';
 
 import { createPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
-import { experimentColumns, hasExperiment, libraryColumns, phageDraft, phageFileDraft, removedFileIndices, sourceColumns } from './phageColumns';
+import { experimentColumns, experimentEditGroups, hasExperiment, libraryColumns, phageDraft, phageFileDraft, removedFileIndices, sourceColumns } from './phageColumns';
 
 type Group = ReturnType<typeof phageGroups>[number];
 type Build = Group['builds'][number];
@@ -19,6 +19,7 @@ function statusChoices(row: Row, options: string[]) {
   const current = row.values.project_status;
   return current && !options.includes(current) ? [current, ...options] : options;
 }
+const editGroups = experimentEditGroups();
 const saving = ref(false);
 const panel = ref<HTMLElement>();
 let sequence = 0;
@@ -69,7 +70,7 @@ function prepare(row: Row, build: Build | undefined, available: Map<number, Phag
   const original = phageDraft(row.record);
   for (const { field, attachment } of experimentColumns) {
     if (!attachment) {
-      const value = row.values[field]?.trim() ?? '';
+      const value = String(row.values[field] ?? '').trim();
       if (value !== original[field]) values[field] = value;
       continue;
     }
@@ -207,47 +208,59 @@ async function submit() {
             >移除</ElButton>
           </div>
           <ElForm label-position="top" :disabled="saving" @submit.prevent>
-            <ElFormItem v-for="column in experimentColumns" :key="column.field" :label="column.label">
-              <ElUpload
-                v-if="column.attachment"
-                v-model:file-list="row.files[column.field]"
-                :accept="upload.extensions[column.field]?.join(',')"
-                :auto-upload="false"
-                :limit="upload.max_files"
-                :disabled="saving"
-                multiple
-                :on-exceed="() => ElMessage.warning(`每列最多上传 ${upload.max_files} 个文件`)"
-              >
-                <ElButton>选择文件</ElButton>
-                <template #tip>
-                  <div class="el-upload__tip">{{ column.hint }}</div>
-                  <div v-if="row.record && !row.record.files[column.field] && row.record[column.field]" class="el-upload__tip">
-                    原有文本：{{ row.record[column.field] }}。上传文件将替换该文本
-                  </div>
-                </template>
-              </ElUpload>
-              <ElDatePicker
-                v-else-if="column.date || column.datetime"
-                v-model="row.values[column.field]"
-                :type="column.datetime ? 'datetime' : 'date'"
-                :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
-                :placeholder="`请选择${column.label}`"
-              />
-              <ElSelect
-                v-else-if="column.options"
-                v-model="row.values[column.field]"
-                clearable
-                :placeholder="`请选择${column.label}`"
-              >
-                <ElOption
-                  v-for="option in statusChoices(row, column.options || [])"
-                  :key="option"
-                  :label="option"
-                  :value="option"
-                />
-              </ElSelect>
-              <ElInput v-else v-model="row.values[column.field]" clearable :maxlength="column.maxLength ?? 1000" :placeholder="`请输入${column.label}`" />
-            </ElFormItem>
+            <section v-for="group in editGroups" :key="group.key" class="phage-field-group" :class="`is-${group.key}`">
+              <p class="phage-field-group-title">{{ group.label }}</p>
+              <div class="phage-field-grid">
+                <ElFormItem v-for="column in group.columns" :key="column.field" :label="column.label">
+                  <ElUpload
+                    v-if="column.attachment"
+                    v-model:file-list="row.files[column.field]"
+                    :accept="upload.extensions[column.field]?.join(',')"
+                    :auto-upload="false"
+                    :limit="upload.max_files"
+                    :disabled="saving"
+                    multiple
+                    :on-exceed="() => ElMessage.warning(`每列最多上传 ${upload.max_files} 个文件`)"
+                  >
+                    <ElButton>选择文件</ElButton>
+                    <template #tip>
+                      <div class="el-upload__tip">{{ column.hint }}</div>
+                      <div v-if="row.record && !row.record.files[column.field] && row.record[column.field]" class="el-upload__tip">
+                        原有文本：{{ row.record[column.field] }}。上传文件将替换该文本
+                      </div>
+                    </template>
+                  </ElUpload>
+                  <ElDatePicker
+                    v-else-if="column.date || column.datetime"
+                    v-model="row.values[column.field]"
+                    :type="column.datetime ? 'datetime' : 'date'"
+                    :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
+                    :placeholder="`请选择${column.label}`"
+                  />
+                  <ElSelect
+                    v-else-if="column.options"
+                    v-model="row.values[column.field]"
+                    clearable
+                    :placeholder="`请选择${column.label}`"
+                  >
+                    <ElOption
+                      v-for="option in statusChoices(row, column.options || [])"
+                      :key="option"
+                      :label="option"
+                      :value="option"
+                    />
+                  </ElSelect>
+                  <ElInput
+                    v-else
+                    v-model="row.values[column.field]"
+                    clearable
+                    :type="column.number ? 'number' : 'text'"
+                    :maxlength="column.number ? undefined : (column.maxLength ?? 1000)"
+                    :placeholder="`请输入${column.label}`"
+                  />
+                </ElFormItem>
+              </div>
+            </section>
           </ElForm>
         </article>
       </section>
@@ -261,23 +274,70 @@ async function submit() {
 
 <style scoped>
 .summary { margin: 0 0 12px; overflow-wrap: anywhere; }
-.editor-panel { max-height: 65vh; overflow-y: auto; padding-right: 6px; }
+.editor-panel { max-height: 65vh; overflow-y: auto; padding: 8px 6px 8px 8px; background: var(--el-fill-color-lighter); border-radius: var(--el-border-radius-base); }
+section {
+  overflow: hidden;
+  padding: 0 0 12px;
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
+  box-shadow: 0 8px 18px -14px color-mix(in srgb, #0f172a 28%, transparent);
+}
 section + section { margin-top: 16px; }
 header, .row-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
 header {
   position: sticky;
   top: 0;
   z-index: 2;
-  padding: 10px 14px;
+  padding: 12px 16px;
   overflow-wrap: anywhere;
-  background: var(--el-fill-color-light);
-  border-radius: var(--el-border-radius-base);
+  background: var(--el-fill-color);
+  border-bottom: 1px solid var(--el-border-color);
+  border-radius: 0;
 }
-article { padding: 12px 14px; scroll-margin-top: 70px; }
-article + article { border-top: 1px solid var(--el-border-color-lighter); }
-.row-heading { gap: 8px; margin-bottom: 12px; color: var(--el-text-color-primary); }
+header strong { font-size: 15px; font-weight: 650; color: var(--el-text-color-primary); }
+header span { color: var(--el-text-color-regular); font-size: 13px; }
+article {
+  margin: 12px 12px 0;
+  padding: 0 12px 12px;
+  overflow: hidden;
+  scroll-margin-top: 70px;
+  background: var(--el-bg-color);
+  border: 1px solid color-mix(in srgb, #0e7490 32%, var(--el-border-color));
+  border-radius: var(--el-border-radius-base);
+  box-shadow: 0 8px 18px -12px color-mix(in srgb, #0f172a 42%, transparent);
+}
+.row-heading { gap: 8px; margin: 0 -12px 12px; padding: 9px 12px; color: var(--el-text-color-primary); background: color-mix(in srgb, #0e7490 14%, var(--el-fill-color-light)); border-bottom: 1px solid color-mix(in srgb, #0e7490 22%, var(--el-border-color)); font-size: 14px; }
 .row-heading .el-button.is-link { margin-left: auto; }
-.el-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(234px, 100%), 1fr)); gap: 12px 16px; }
+.el-form { display: block; }
+.phage-field-group {
+  padding: 8px 10px 10px;
+  border: 1px solid color-mix(in srgb, #06b6d4 42%, transparent);
+  border-radius: var(--el-border-radius-base);
+  background: color-mix(in srgb, #06b6d4 20%, var(--el-bg-color));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 50%, transparent),
+    0 4px 10px -6px color-mix(in srgb, #06b6d4 48%, transparent);
+}
+.phage-field-group.is-ngs {
+  border-color: color-mix(in srgb, #f59e0b 48%, transparent);
+  background: color-mix(in srgb, #f59e0b 22%, var(--el-bg-color));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 50%, transparent),
+    0 4px 10px -6px color-mix(in srgb, #f59e0b 50%, transparent);
+}
+.phage-field-group.is-submit {
+  border-color: color-mix(in srgb, #00c896 48%, transparent);
+  background: color-mix(in srgb, #00c896 22%, var(--el-bg-color));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 50%, transparent),
+    0 4px 10px -6px color-mix(in srgb, #00c896 50%, transparent);
+}
+.phage-field-group + .phage-field-group { margin-top: 10px; }
+.phage-field-group-title { margin: 0 0 8px; color: #0e7490; font-size: 12px; font-weight: 600; line-height: 1.4; }
+.phage-field-group.is-ngs .phage-field-group-title { color: #b45309; }
+.phage-field-group.is-submit .phage-field-group-title { color: #047857; }
+.phage-field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(234px, 100%), 1fr)); gap: 12px 16px; }
 .el-form-item { min-width: 0; margin-bottom: 0; }
 .el-form :deep(.el-date-editor), .el-form :deep(.el-form-item__content > div) { width: 100%; }
 .el-upload__tip, .note { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }

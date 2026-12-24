@@ -4,6 +4,7 @@ import json
 import logging
 from dataclasses import replace
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -79,8 +80,17 @@ def _resolve_legacy_status(db: Session, rows: list[DiscoveryPhage]) -> None:
         set_committed_value(row, "display_handoff_status", "expanded" if key in expanded else "pending")
 
 
+def _field_text(value: object) -> str:
+    if value is None or value == "":
+        return ""
+    if isinstance(value, Decimal):
+        text = format(value, "f")
+        return text.rstrip("0").rstrip(".") if "." in text else text
+    return str(value)
+
+
 def _record(row: DiscoveryPhage) -> dict:
-    result = {key: str(getattr(row, key) or "") for key in FIELDS}
+    result = {key: _field_text(getattr(row, key)) for key in FIELDS}
     result["display_handoff_status"] = row.display_handoff_status
     files = {}
     keys = {}
@@ -223,6 +233,18 @@ def _fields(payload: str) -> dict:
                 values[key] = datetime.strptime(value, "%Y-%m-%d %H:%M:%S") if value else None
             except ValueError as exc:
                 raise ValueError(f"{field.label}格式应为 YYYY-MM-DD HH:mm:ss") from exc
+        elif key == "ngs_concentration":
+            text = value.strip()
+            if not text:
+                values[key] = None
+            else:
+                try:
+                    number = Decimal(text)
+                except InvalidOperation as exc:
+                    raise ValueError(f"{field.label}必须是数字") from exc
+                if not number.is_finite():
+                    raise ValueError(f"{field.label}必须是数字")
+                values[key] = number
         else:
             values[key] = clean_field(field, value)
     return values

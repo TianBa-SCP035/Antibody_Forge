@@ -9,6 +9,7 @@ interface PhageColumn {
   multiple?: boolean;
   date?: boolean;
   datetime?: boolean;
+  number?: boolean;
   attachment?: boolean;
   hint?: string;
 }
@@ -46,7 +47,7 @@ export const phageColumns: PhageColumn[] = [
   { label: '送测日期', field: 'submit_date', width: 130, date: true },
   { label: '备注', field: 'remark', width: 160, maxLength: 1000 },
   { label: 'NGS样品批次', field: 'ngs_batch', width: 144 },
-  { label: 'NGS样品浓度（ng/uL）', field: 'ngs_concentration', width: 204 },
+  { label: 'NGS样品浓度（ng/ul）', field: 'ngs_concentration', width: 204, number: true },
   { label: '交接日期', field: 'ngs_date', width: 144, date: true },
   {
     label: '项目运行状态', field: 'project_status', width: 166,
@@ -59,8 +60,7 @@ export const sourceColumns = phageColumns.filter(({ field }) =>
 export const libraryColumns = phageColumns.filter(({ field }) =>
   ['library_code', 'effective_library_size', 'library_completed_at'].includes(field));
 export const experimentColumns = phageColumns
-  .filter(column => !sourceColumns.includes(column) && !libraryColumns.includes(column))
-  .map(column => column.field === 'ngs_concentration' ? { ...column, label: 'NGS样品浓度' } : column);
+  .filter(column => !sourceColumns.includes(column) && !libraryColumns.includes(column));
 
 const experimentViewFields = [
   'phage_code', 'experiment_type', 'objective', 'project_level', 'owner', 'panning_time',
@@ -68,12 +68,34 @@ const experimentViewFields = [
   'sequencing_qc', 'remark',
 ];
 
+const submitGroupFields = ['submit_sample_name', 'submit_date'];
+const ngsGroupFields = ['ngs_batch', 'ngs_concentration', 'ngs_date'];
+
+function groupExperimentColumns(columns: PhageColumn[]) {
+  const submit = new Set(submitGroupFields);
+  const ngs = new Set(ngsGroupFields);
+  return [
+    { key: 'other', label: '基础数据', columns: columns.filter(column => !submit.has(column.field) && !ngs.has(column.field)) },
+    { key: 'ngs', label: 'NGS', columns: columns.filter(column => ngs.has(column.field)) },
+    { key: 'submit', label: '送测', columns: columns.filter(column => submit.has(column.field)) },
+  ].filter(group => group.columns.length)
+    .sort((left, right) => right.columns.length - left.columns.length);
+}
+
 export function experimentViewColumns(status: unknown) {
   const tokens = splitProjectStatus(status);
   const fields = [...experimentViewFields];
   if (tokens.includes('项目结题-送测单克隆')) fields.push('submit_sample_name', 'submit_date');
   if (tokens.includes('项目结题-送测NGS')) fields.push('ngs_batch', 'ngs_concentration', 'ngs_date');
   return fields.map(field => experimentColumns.find(column => column.field === field)!);
+}
+
+export function experimentViewGroups(status: unknown) {
+  return groupExperimentColumns(experimentViewColumns(status));
+}
+
+export function experimentEditGroups() {
+  return groupExperimentColumns(experimentColumns);
 }
 
 export function hasExperiment(row: PhageRecord) {
@@ -132,6 +154,10 @@ export function phageGroups(
     library.records.push(row);
   }
   return Array.from(groups, ([key, { source, byLibrary }]) => {
+    // 同一文库下按记录先后排，新增在末尾；删除后后面的记录按序前移。
+    for (const library of byLibrary.values()) {
+      library.records.sort((left, right) => left.id - right.id);
+    }
     const entries = Array.from(byLibrary.values());
     const records = entries.flatMap(item => item.records);
     const builds = new Map<string, LibraryGroup>();

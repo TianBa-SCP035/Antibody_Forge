@@ -28,11 +28,14 @@ def test_phage_column_comments_match_list_labels() -> None:
     columns = DiscoveryPhage.__table__.c
     keys = (
         "experiment_type", "objective", "detection_qc", "sequencing_qc",
-        "submit_sample_name", "submit_date", "remark", "ngs_date",
+        "submit_sample_name", "submit_date", "remark", "ngs_concentration", "ngs_date",
     )
     assert [columns[key].comment for key in keys] == [
-        "实验类型", "目标", "检测质控", "质控", "送测样品名称", "送测日期", "备注", "交接日期",
+        "实验类型", "目标", "检测质控", "质控", "送测样品名称", "送测日期", "备注",
+        "NGS样品浓度（ng/ul）", "交接日期",
     ]
+    assert columns["ngs_concentration"].type.precision == 16
+    assert columns["ngs_concentration"].type.scale == 4
 
 
 @mock_download_drm
@@ -679,6 +682,16 @@ class PhageTests(DbTestCase):
         for path in ("sequencing_qc/-1", "sequencing_qc/4", "created_by/0"):
             self.assertEqual(self.client.get(f"{url}/{path}").status_code, 404)
 
+    def test_ngs_concentration_is_numeric(self):
+        self.permissions.append("discovery.phage.edit")
+        item = self.create(ngs_concentration="12.50").json()["data"]
+        self.assertEqual(item["ngs_concentration"], "12.5")
+        cleared = self.update(item, ngs_concentration="").json()["data"]
+        self.assertEqual(cleared["ngs_concentration"], "")
+        rejected = self.create(ngs_concentration="登记值")
+        self.assertEqual(rejected.status_code, 422)
+        self.assertEqual(rejected.json()["message"], "NGS样品浓度（ng/ul）必须是数字")
+
     def test_library_fields_round_trip_and_optional_values(self):
         fields = {
             "library_code": "0001",
@@ -746,7 +759,8 @@ class PhageTests(DbTestCase):
                        {"library_completed_at": "2026-02-30 10:00:00"},
                        {"created_by": "other"}, {"ngs_qc": "file"}, {"ngs_round": "1"},
                        {"sequencing_qc": "file"}, {"submit_sample_name": "A" * 256},
-                       {"submit_date": "2026-02-30"}, {"remark": "A" * 1001}, {"pm": "A" * 129}):
+                       {"submit_date": "2026-02-30"}, {"remark": "A" * 1001}, {"pm": "A" * 129},
+                       {"ngs_concentration": "abc"}):
             self.assertEqual(self.create(**fields).status_code, 422)
         for name, content in (("a.zip.exe", b"invalid"), ("b.fa", b"text"), ("c.jpg", b""), ("d.zip", b"")):
             files = [("detection_qc", ("a.pdf", b"valid")), ("detection_qc", (name, content))]

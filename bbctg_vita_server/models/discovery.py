@@ -1,6 +1,7 @@
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, event, func, text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, event, func, text
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -146,7 +147,7 @@ class DiscoveryPhage(Base):
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     ngs_round: Mapped[str | None] = mapped_column(String(128), comment="NGS送测淘洗轮数")
     ngs_batch: Mapped[str | None] = mapped_column(String(255), comment="NGS样品批次")
-    ngs_concentration: Mapped[str | None] = mapped_column(String(128), comment="NGS样品浓度")
+    ngs_concentration: Mapped[Decimal | None] = mapped_column(Numeric(16, 4), comment="NGS样品浓度（ng/ul）")
     ngs_date: Mapped[str | None] = mapped_column(DateString, comment="交接日期")
     ngs_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="NGS质控结论")
     project_status: Mapped[str | None] = mapped_column(String(128), comment="项目运行状态")

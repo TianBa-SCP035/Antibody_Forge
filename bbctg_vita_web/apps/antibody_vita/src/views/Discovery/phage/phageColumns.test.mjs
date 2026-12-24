@@ -12,7 +12,7 @@ import { detectionListSections } from '../../MolecularCell/detection/detectionCo
 import { BUILD_PHAGE_NGS, orderEditorSections } from '../../MolecularCell/library/libraryColumns.js'
 import { EDITOR_SECTIONS } from '../workbench/discoveryColumns.js'
 import {
-  experimentColumns, experimentViewColumns, hasExperiment, libraryColumns, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
+  experimentColumns, experimentEditGroups, experimentViewColumns, experimentViewGroups, hasExperiment, libraryColumns, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
   phageDraft, phageFileDraft, phageGroups, phageHeaderColumns, phagePayload, phageRow, phageRows, phageViewRows,
   removedFileIndices, sourceColumns, splitProjectStatus,
 } from './phageColumns.ts'
@@ -23,14 +23,14 @@ test('噬菌体表单保留产生数据字段，列表按来源、建库、实�
     '小鼠品系', '剖鼠日期', '负责人', '建库编号', '有效库容', '建库完成时间',
     '淘洗时间', '淘洗抗原', '淘洗投入产出',
     '检测阳性率', '检测质控', '质控', '送测样品名称', '送测日期', '备注', 'NGS样品批次',
-    'NGS样品浓度（ng/uL）', '交接日期', '项目运行状态',
+    'NGS样品浓度（ng/ul）', '交接日期', '项目运行状态',
   ])
   assert.deepEqual(sourceColumns.map(c => c.label), ['来源', '靶点', '靶点类型', 'PM', '小鼠品系', '剖鼠日期'])
   assert.deepEqual(libraryColumns.map(c => c.label), ['建库编号', '有效库容', '建库完成时间'])
   assert.deepEqual(experimentColumns.map(c => c.label), [
     '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
     '检测阳性率', '检测质控', '质控', '送测样品名称', '送测日期', '备注', 'NGS样品批次',
-    'NGS样品浓度', '交接日期', '项目运行状态',
+    'NGS样品浓度（ng/ul）', '交接日期', '项目运行状态',
   ])
 })
 
@@ -136,7 +136,8 @@ test('主表显示条数和操作，文库弹窗与产生数据整页分别展�
   assert.match(view, /dropExperimentOnSource/)
   assert.match(view, /挂到当前来源下/)
   assert.match(view, /!entry.flat && editingExperimentId !== row.id/)
-  assert.match(view, /文库构建数据[\s\S]*libraryColumns[\s\S]*噬菌体产生数据[\s\S]*experimentViewColumns\(row.project_status\)/)
+  assert.match(view, /文库构建数据[\s\S]*libraryColumns[\s\S]*噬菌体产生数据[\s\S]*experimentViewGroups\(row.project_status\)/)
+  assert.match(view, /experimentEditGroups/)
   assert.match(view, /download\(row.id, column.field, index, name\)/)
   assert.match(view, /返回列表/)
   assert.match(view, /class="phage-record-actions"[\s\S]*confirmExperimentHandoff\(row\)[\s\S]*>交接<[\s\S]*confirmExperimentDelete\(row\)[\s\S]*>删除</)
@@ -145,11 +146,29 @@ test('主表显示条数和操作，文库弹窗与产生数据整页分别展�
     '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
     '检测阳性率', '检测质控', '项目运行状态', '质控', '备注',
   ])
-  assert.deepEqual(experimentViewColumns('项目结题-送测单克隆').map(column => column.label).slice(-2),
+  assert.deepEqual(experimentViewGroups('进行中').map(group => [group.label, group.columns.map(column => column.label)]), [
+    ['基础数据', [
+      '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
+      '检测阳性率', '检测质控', '项目运行状态', '质控', '备注',
+    ]],
+  ])
+  assert.deepEqual(experimentViewGroups('项目结题-送测单克隆').map(group => group.label), ['基础数据', '送测'])
+  assert.deepEqual(experimentViewGroups('项目结题-送测单克隆').at(-1).columns.map(column => column.label),
     ['送测样品名称', '送测日期'])
-  assert.deepEqual(experimentViewColumns('项目结题-送测NGS').map(column => column.label).slice(-3),
-    ['NGS样品批次', 'NGS样品浓度', '交接日期'])
+  assert.deepEqual(experimentViewGroups('项目结题-送测NGS').map(group => group.label), ['基础数据', 'NGS'])
+  assert.deepEqual(experimentViewGroups('项目结题-送测NGS').at(-1).columns.map(column => column.label),
+    ['NGS样品批次', 'NGS样品浓度（ng/ul）', '交接日期'])
+  assert.deepEqual(experimentViewGroups('项目结题-送测单克隆、项目结题-送测NGS').map(group => group.label),
+    ['基础数据', 'NGS', '送测'])
   assert.equal(experimentViewColumns('项目结题').some(column => column.field === 'submit_sample_name'), false)
+  assert.deepEqual(experimentEditGroups().map(group => [group.label, group.columns.map(column => column.label)]), [
+    ['基础数据', [
+      '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
+      '检测阳性率', '检测质控', '质控', '备注', '项目运行状态',
+    ]],
+    ['NGS', ['NGS样品批次', 'NGS样品浓度（ng/ul）', '交接日期']],
+    ['送测', ['送测样品名称', '送测日期']],
+  ])
 })
 
 function editDialog(group, api = {}) {
@@ -167,7 +186,7 @@ function editDialog(group, api = {}) {
   assert.match(heading, /噬菌体产生数据[\s\S]*j === section.rows.length - 1[\s\S]*:icon="Plus"[\s\S]*@click="addRow\(section\)"/)
   assert.match(source, /v-model:file-list="row.files\[column.field\]"/)
   const ctx = {
-    FormData, experimentColumns, hasExperiment, sourceColumns, phageDraft, phageFileDraft, removedFileIndices,
+    FormData, experimentColumns, experimentEditGroups, hasExperiment, sourceColumns, phageDraft, phageFileDraft, removedFileIndices,
     ref: value => ({ value }), nextTick: async () => {}, ElMessage: { success() {}, warning() {} },
     props: { group, canCreate: true, upload: { extensions: { detection_qc: ['.pdf'] }, max_bytes: 100 } },
     ...api,
@@ -235,10 +254,10 @@ test('编辑打开完整来源，追加行只属于所选文库，保存后条�
   assert.deepEqual(JSON.parse(calls[0].get('payload')), { owner: '新值' })
   assert.equal(calls[1].has('record_id'), false)
   assert.equal(JSON.parse(calls[1].get('payload')).library_code, 'L2')
-  assert.equal(vm.detailId, 6)
+  assert.equal(vm.detailId, 5)
   assert.equal(vm.groups[0].records.length, 3)
   assert.equal(vm.groups[0].builds.length, 2)
-  assert.equal(vm.groups[0].builds.find(build => build.library_code === 'L2').records.length, 2)
+  assert.deepEqual(vm.groups[0].builds.find(build => build.library_code === 'L2').records.map(row => row.id), [4, 6])
   assert.equal(editor.visible.value, false)
 })
 
@@ -306,6 +325,29 @@ test('附件按行校验，取消或空白行不写入，仅编辑权限不能�
   assert.deepEqual(JSON.parse(calls[0].get('removed')), { detection_qc: [0] })
   assert.equal(calls[1].get('detection_qc').name, 'b.pdf')
   assert.equal(original.files.detection_qc.length, 2)
+})
+
+test('产生数据按记录先后排列，新增在末尾，删除后后面的记录前移', () => {
+  const page = phagePage({ phageRow })
+  const vm = {
+    ...page('methods'), listQuery: { page: 1, limit: 20 }, buildQuery() { return this.listQuery }, closeHeaderMenu() {},
+    records: [
+      { id: 3, project_code: 'P1', library_code: 'L1', phage_code: 'C', files: {} },
+      { id: 1, project_code: 'P1', library_code: 'L1', phage_code: 'A', files: {} },
+      { id: 2, project_code: 'P1', library_code: 'L1', phage_code: 'B', files: {} },
+    ],
+  }
+  Object.defineProperty(vm, 'experimentView', { get: page('computed').experimentView })
+  vm.getList()
+  vm.openGroup(vm.groups[0].key, { key: 'experiments' })
+  assert.deepEqual(vm.experimentView.experiments.map(row => row.id), [1, 2, 3])
+  vm.applyEdits([{ id: 4, project_code: 'P1', library_code: 'L1', phage_code: 'D', files: {} }])
+  vm.openGroup(vm.groups[0].key, { key: 'experiments' })
+  assert.deepEqual(vm.experimentView.experiments.map(row => row.id), [1, 2, 3, 4])
+  vm.records = vm.records.filter(row => row.id !== 2)
+  vm.getList()
+  vm.openGroup(vm.groups[0].key, { key: 'experiments' })
+  assert.deepEqual(vm.experimentView.experiments.map(row => row.id), [1, 3, 4])
 })
 
 test('同来源多文库、同文库多条记录在同页，状态命中一条时展示完整来源', () => {
@@ -843,12 +885,13 @@ test('没有建库数据的单条记录也按新编辑弹窗展示产生数据',
   const source = readFileSync(new URL('PhageEditDialog.vue', import.meta.url), 'utf8')
   assert.match(source, /噬菌体产生数据/)
   assert.doesNotMatch(source, /暂不能追加噬菌体产生数据|请先补齐建库编号/)
-  assert.match(source, /v-for="column in experimentColumns"/)
+  assert.match(source, /v-for="group in editGroups"/)
+  assert.match(source, /v-for="column in group.columns"/)
   assert.doesNotMatch(source, /v-for="column in phageColumns"|ngs_round|ngs_qc|单克隆测序质控|NGS送测淘洗轮数|NGS交接日期|NGS质控结论/)
   assert.deepEqual(experimentColumns.map(column => column.label), [
     '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
     '检测阳性率', '检测质控', '质控', '送测样品名称', '送测日期', '备注', 'NGS样品批次',
-    'NGS样品浓度', '交接日期', '项目运行状态',
+    'NGS样品浓度（ng/ul）', '交接日期', '项目运行状态',
   ])
   const values = editor.sections[0].rows[0].values
   assert.equal(values.submit_sample_name, '')

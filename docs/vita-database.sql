@@ -761,7 +761,7 @@ CREATE TABLE IF NOT EXISTS discovery_phage (
   remark VARCHAR(1000) NULL COMMENT '备注',
   ngs_round VARCHAR(128) NULL COMMENT 'NGS送测淘洗轮数',
   ngs_batch VARCHAR(255) NULL COMMENT 'NGS样品批次',
-  ngs_concentration VARCHAR(128) NULL COMMENT 'NGS样品浓度',
+  ngs_concentration DECIMAL(16,4) NULL COMMENT 'NGS样品浓度（ng/ul）',
   ngs_date DATE NULL COMMENT '交接日期',
   ngs_qc JSON NULL COMMENT 'NGS质控结论',
   project_status VARCHAR(128) NULL COMMENT '项目运行状态',

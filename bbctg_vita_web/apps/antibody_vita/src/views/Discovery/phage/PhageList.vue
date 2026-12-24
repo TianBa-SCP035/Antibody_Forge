@@ -25,7 +25,7 @@ import { hasAccessCode } from '#/utils/accessCode';
 
 import { EDITOR_SECTIONS } from '../workbench/discoveryColumns';
 import {
-  experimentColumns, experimentViewColumns, hasExperiment, libraryColumns, phageColumns, phageColumnValues,
+  experimentColumns, experimentEditGroups, experimentViewGroups, hasExperiment, libraryColumns, phageColumns, phageColumnValues,
   phageDetailSections, phageDetailValue, phageDraft, phageFileDraft, phageGroups, phageHeaderColumns, phageRow, phageRows,
   phageViewRows, removedFileIndices, sourceColumns, splitProjectStatus,
 } from './phageColumns';
@@ -42,7 +42,8 @@ export default {
   mixins: [workbenchHeaderMenuMixin],
   setup() {
     return {
-      Edit, Plus, sourceColumns, libraryColumns, experimentColumns, experimentViewColumns, phageDetailValue, splitProjectStatus,
+      Edit, Plus, sourceColumns, libraryColumns, experimentColumns, experimentViewGroups,
+      experimentEditGroups: experimentEditGroups(), phageDetailValue, splitProjectStatus,
       userStore: useUserStore(),
       headerMenuColumns: phageHeaderColumns,
     };
@@ -383,7 +384,7 @@ export default {
       const original = phageDraft(draft.record);
       for (const { field, attachment } of experimentColumns) {
         if (!attachment) {
-          const value = draft.values[field]?.trim() ?? '';
+          const value = String(draft.values[field] ?? '').trim();
           if (!draft.record || value !== original[field]) values[field] = value;
           continue;
         }
@@ -557,7 +558,7 @@ export default {
         updated.delete(row.id);
         return next ?? row;
       });
-      this.records.unshift(...Array.from(updated.values()).reverse());
+      this.records.push(...updated.values());
       const detailKey = this.groups[this.detailIndex]?.key;
       this.getList();
       if (detailKey) this.detailId = this.groups.find(group => group.key === detailKey)?.source.id ?? null;
@@ -954,65 +955,76 @@ export default {
             :disabled="experimentSaving"
             @submit.prevent
           >
-            <ElFormItem v-for="column in experimentColumns" :key="column.field" :label="column.label">
-              <ElUpload
-                v-if="column.attachment"
-                v-model:file-list="experimentDrafts.find(item => item.record?.id === row.id).files[column.field]"
-                :accept="upload.extensions[column.field]?.join(',')"
-                :auto-upload="false"
-                :limit="upload.max_files"
-                :disabled="experimentSaving"
-                multiple
-              >
-                <ElButton>选择文件</ElButton>
-              </ElUpload>
-              <ElDatePicker
-                v-else-if="column.date || column.datetime"
-                v-model="experimentDrafts.find(item => item.record?.id === row.id).values[column.field]"
-                :type="column.datetime ? 'datetime' : 'date'"
-                :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
-                :placeholder="`请选择${column.label}`"
-              />
-              <ElSelect
-                v-else-if="column.options"
-                v-model="experimentDrafts.find(item => item.record?.id === row.id).values[column.field]"
-                clearable
-                :placeholder="`请选择${column.label}`"
-              >
-                <ElOption
-                  v-for="option in statusChoices(experimentDrafts.find(item => item.record?.id === row.id), column.options || [])"
-                  :key="option"
-                  :label="option"
-                  :value="option"
-                />
-              </ElSelect>
-              <ElInput
-                v-else
-                v-model="experimentDrafts.find(item => item.record?.id === row.id).values[column.field]"
-                clearable
-                :maxlength="column.maxLength ?? 1000"
-                :placeholder="`请输入${column.label}`"
-              />
-            </ElFormItem>
+            <section v-for="group in experimentEditGroups" :key="group.key" class="phage-field-group" :class="`is-${group.key}`">
+              <p class="phage-field-group-title">{{ group.label }}</p>
+              <div class="phage-field-grid">
+                <ElFormItem v-for="column in group.columns" :key="column.field" :label="column.label">
+                  <ElUpload
+                    v-if="column.attachment"
+                    v-model:file-list="experimentDrafts.find(item => item.record?.id === row.id).files[column.field]"
+                    :accept="upload.extensions[column.field]?.join(',')"
+                    :auto-upload="false"
+                    :limit="upload.max_files"
+                    :disabled="experimentSaving"
+                    multiple
+                  >
+                    <ElButton>选择文件</ElButton>
+                  </ElUpload>
+                  <ElDatePicker
+                    v-else-if="column.date || column.datetime"
+                    v-model="experimentDrafts.find(item => item.record?.id === row.id).values[column.field]"
+                    :type="column.datetime ? 'datetime' : 'date'"
+                    :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
+                    :placeholder="`请选择${column.label}`"
+                  />
+                  <ElSelect
+                    v-else-if="column.options"
+                    v-model="experimentDrafts.find(item => item.record?.id === row.id).values[column.field]"
+                    clearable
+                    :placeholder="`请选择${column.label}`"
+                  >
+                    <ElOption
+                      v-for="option in statusChoices(experimentDrafts.find(item => item.record?.id === row.id), column.options || [])"
+                      :key="option"
+                      :label="option"
+                      :value="option"
+                    />
+                  </ElSelect>
+                  <ElInput
+                    v-else
+                    v-model="experimentDrafts.find(item => item.record?.id === row.id).values[column.field]"
+                    clearable
+                    :type="column.number ? 'number' : 'text'"
+                    :maxlength="column.number ? undefined : (column.maxLength ?? 1000)"
+                    :placeholder="`请输入${column.label}`"
+                  />
+                </ElFormItem>
+              </div>
+            </section>
           </ElForm>
-          <dl v-else class="phage-fields">
-            <div v-for="column in experimentViewColumns(row.project_status)" :key="column.field">
-              <dt>{{ column.label }}</dt>
-              <dd>
-                <div v-if="column.attachment && row.files[column.field]?.length" class="file-links">
-                  <ElButton
-                    v-for="(name, index) in row.files[column.field]"
-                    :key="index"
-                    link
-                    type="primary"
-                    :title="name"
-                    @click.stop="download(row.id, column.field, index, name)"
-                  >{{ name }}</ElButton>
+          <div v-else class="phage-field-groups">
+            <section v-for="group in experimentViewGroups(row.project_status)" :key="group.key" class="phage-field-group" :class="`is-${group.key}`">
+              <p class="phage-field-group-title">{{ group.label }}</p>
+              <dl class="phage-fields">
+                <div v-for="column in group.columns" :key="column.field">
+                  <dt>{{ column.label }}</dt>
+                  <dd>
+                    <div v-if="column.attachment && row.files[column.field]?.length" class="file-links">
+                      <ElButton
+                        v-for="(name, index) in row.files[column.field]"
+                        :key="index"
+                        link
+                        type="primary"
+                        :title="name"
+                        @click.stop="download(row.id, column.field, index, name)"
+                      >{{ name }}</ElButton>
+                    </div>
+                    <template v-else>{{ row[column.field] || '—' }}</template>
+                  </dd>
                 </div>
-                <template v-else>{{ row[column.field] || '—' }}</template>
-              </dd>
-            </div>
-          </dl>
+              </dl>
+            </section>
+          </div>
           <div v-if="editingExperimentId === row.id" class="phage-record-actions">
             <ElButton :disabled="experimentSaving" @click="cancelExperimentEdit">取消</ElButton>
             <ElButton
@@ -1048,40 +1060,46 @@ export default {
         <article v-for="draft in experimentDrafts.filter(item => !item.record && item.sectionKey === entry.key)" :key="draft.key">
           <strong>新增噬菌体产生数据</strong>
           <ElForm class="phage-edit-form" label-position="top" :disabled="experimentSaving" @submit.prevent>
-            <ElFormItem v-for="column in experimentColumns" :key="column.field" :label="column.label">
-              <ElUpload
-                v-if="column.attachment"
-                v-model:file-list="draft.files[column.field]"
-                :accept="upload.extensions[column.field]?.join(',')"
-                :auto-upload="false"
-                :limit="upload.max_files"
-                multiple
-              >
-                <ElButton>选择文件</ElButton>
-              </ElUpload>
-              <ElDatePicker
-                v-else-if="column.date || column.datetime"
-                v-model="draft.values[column.field]"
-                :type="column.datetime ? 'datetime' : 'date'"
-                :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
-                :placeholder="`请选择${column.label}`"
-              />
-              <ElSelect
-                v-else-if="column.options"
-                v-model="draft.values[column.field]"
-                clearable
-                :placeholder="`请选择${column.label}`"
-              >
-                <ElOption v-for="option in column.options" :key="option" :label="option" :value="option" />
-              </ElSelect>
-              <ElInput
-                v-else
-                v-model="draft.values[column.field]"
-                clearable
-                :maxlength="column.maxLength ?? 1000"
-                :placeholder="`请输入${column.label}`"
-              />
-            </ElFormItem>
+            <section v-for="group in experimentEditGroups" :key="group.key" class="phage-field-group" :class="`is-${group.key}`">
+              <p class="phage-field-group-title">{{ group.label }}</p>
+              <div class="phage-field-grid">
+                <ElFormItem v-for="column in group.columns" :key="column.field" :label="column.label">
+                  <ElUpload
+                    v-if="column.attachment"
+                    v-model:file-list="draft.files[column.field]"
+                    :accept="upload.extensions[column.field]?.join(',')"
+                    :auto-upload="false"
+                    :limit="upload.max_files"
+                    multiple
+                  >
+                    <ElButton>选择文件</ElButton>
+                  </ElUpload>
+                  <ElDatePicker
+                    v-else-if="column.date || column.datetime"
+                    v-model="draft.values[column.field]"
+                    :type="column.datetime ? 'datetime' : 'date'"
+                    :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
+                    :placeholder="`请选择${column.label}`"
+                  />
+                  <ElSelect
+                    v-else-if="column.options"
+                    v-model="draft.values[column.field]"
+                    clearable
+                    :placeholder="`请选择${column.label}`"
+                  >
+                    <ElOption v-for="option in column.options" :key="option" :label="option" :value="option" />
+                  </ElSelect>
+                  <ElInput
+                    v-else
+                    v-model="draft.values[column.field]"
+                    clearable
+                    :type="column.number ? 'number' : 'text'"
+                    :maxlength="column.number ? undefined : (column.maxLength ?? 1000)"
+                    :placeholder="`请输入${column.label}`"
+                  />
+                </ElFormItem>
+              </div>
+            </section>
           </ElForm>
           <div class="phage-record-actions">
             <ElButton :disabled="experimentSaving" @click="removeExperimentDraft(draft.key)">取消</ElButton>
@@ -1343,18 +1361,21 @@ export default {
 }
 
 .phage-master {
-  padding: 14px 16px 8px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
+  overflow: hidden;
+  padding: 0 0 14px;
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color);
   border-radius: var(--el-border-radius-base);
+  box-shadow: 0 8px 18px -14px color-mix(in srgb, #0f172a 28%, transparent);
 }
 
 .phage-master + .phage-master {
-  margin-top: 16px;
+  margin-top: 18px;
 }
 
 .phage-master.is-flat {
-  padding-top: 8px;
+  overflow: visible;
+  padding: 8px 0 0;
   border: 0;
   background: transparent;
 }
@@ -1382,6 +1403,57 @@ export default {
 }
 
 .phage-edit-form {
+  display: block;
+}
+
+.phage-field-group {
+  padding: 8px 10px 10px;
+  border: 1px solid color-mix(in srgb, #06b6d4 42%, transparent);
+  border-radius: var(--el-border-radius-base);
+  background: color-mix(in srgb, #06b6d4 20%, var(--el-bg-color));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 50%, transparent),
+    0 4px 10px -6px color-mix(in srgb, #06b6d4 48%, transparent);
+}
+
+.phage-field-group.is-ngs {
+  border-color: color-mix(in srgb, #f59e0b 48%, transparent);
+  background: color-mix(in srgb, #f59e0b 22%, var(--el-bg-color));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 50%, transparent),
+    0 4px 10px -6px color-mix(in srgb, #f59e0b 50%, transparent);
+}
+
+.phage-field-group.is-submit {
+  border-color: color-mix(in srgb, #00c896 48%, transparent);
+  background: color-mix(in srgb, #00c896 22%, var(--el-bg-color));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 50%, transparent),
+    0 4px 10px -6px color-mix(in srgb, #00c896 50%, transparent);
+}
+
+.phage-field-group + .phage-field-group {
+  margin-top: 10px;
+}
+
+.phage-field-group-title {
+  margin: 0 0 8px;
+  color: #0e7490;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.phage-field-group.is-ngs .phage-field-group-title {
+  color: #b45309;
+}
+
+.phage-field-group.is-submit .phage-field-group-title {
+  color: #047857;
+}
+
+.phage-field-grid,
+.phage-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 12px 16px;
@@ -1407,21 +1479,54 @@ export default {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 20px;
-  margin-bottom: 12px;
+  margin: 0;
+  padding: 12px 16px;
   overflow-wrap: anywhere;
+  background: var(--el-fill-color);
+  border-bottom: 1px solid var(--el-border-color);
+}
+
+.phage-master header strong {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--el-text-color-primary);
+}
+
+.phage-master header span {
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+}
+
+.phage-master > .detail-message,
+.phage-master > .phage-record-actions {
+  margin-left: 16px;
+  margin-right: 16px;
 }
 
 .phage-master article {
-  padding: 12px 0 4px;
+  margin: 12px 14px 0;
+  padding: 0 12px 12px;
+  overflow: hidden;
+  background: var(--el-bg-color);
+  border: 1px solid color-mix(in srgb, #0e7490 32%, var(--el-border-color));
+  border-radius: var(--el-border-radius-base);
+  box-shadow: 0 8px 18px -12px color-mix(in srgb, #0f172a 42%, transparent);
 }
 
-.phage-master article + article {
-  border-top: 1px solid var(--el-border-color-lighter);
+.phage-master.is-flat article {
+  margin-left: 0;
+  margin-right: 0;
 }
 
 .phage-master article > strong {
   display: block;
-  margin-bottom: 10px;
+  margin: 0 -12px 12px;
+  padding: 9px 12px;
+  background: color-mix(in srgb, #0e7490 14%, var(--el-fill-color-light));
+  border-bottom: 1px solid color-mix(in srgb, #0e7490 22%, var(--el-border-color));
+  color: var(--el-text-color-primary);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .phage-record-actions,
@@ -1437,8 +1542,6 @@ export default {
 }
 
 .phage-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 10px 16px;
   margin: 0;
 }

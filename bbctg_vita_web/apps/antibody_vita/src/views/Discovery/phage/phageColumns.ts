@@ -102,7 +102,10 @@ export function experimentEditGroups() {
   return groupExperimentColumns(experimentColumns);
 }
 
-export function hasExperiment(row: PhageRecord) {
+export function hasExperiment(row: {
+  files?: Record<string, unknown[] | undefined>;
+  [key: string]: unknown;
+}) {
   return experimentColumns.some(({ field }) => row[field] || row.files?.[field]?.length);
 }
 
@@ -117,11 +120,10 @@ interface PhageLibraryRow extends PhageLibrary {
   revision: string;
 }
 
-interface LibraryGroup extends PhageLibrary {
-  id: number;
+interface PhageBuildGroup extends PhageLibraryRow {
   key: string;
-  revision: string;
   records: PhageRecord[];
+  readOnly?: boolean;
 }
 
 export function phageGroups(
@@ -131,7 +133,7 @@ export function phageGroups(
   orderViews: Record<number, PhageLibrary> = {},
 ) {
   return sources.map(source => {
-    const builds = libraries
+    const builds: PhageBuildGroup[] = libraries
       .filter(library => library.source_id === source.id)
       .sort((left, right) => left.id - right.id)
       .map(library => ({
@@ -156,8 +158,8 @@ export function phageGroups(
     const entries = builds.map(build => ({ ...build, records: build.records.filter(hasExperiment) }));
     if (unassigned.length) {
       entries.push({
-        id: 0, key: 'unassigned', revision: '', library_code: '', effective_library_size: '',
-        library_completed_at: '', records: unassigned.filter(hasExperiment),
+        id: 0, source_id: source.id, key: 'unassigned', revision: '', library_code: '',
+        effective_library_size: '', library_completed_at: '', records: unassigned.filter(hasExperiment),
       });
     }
     return {

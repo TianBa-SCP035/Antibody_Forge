@@ -8,7 +8,7 @@ import { Plus } from '@element-plus/icons-vue';
 import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElOption, ElSelect, ElUpload } from 'element-plus';
 
 import { createPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
-import { experimentColumns, experimentEditGroups, hasExperiment, libraryColumns, phageDraft, phageFileDraft, removedFileIndices, sourceColumns } from './phageColumns';
+import { experimentColumns, experimentEditGroups, hasExperiment, libraryColumns, phageDraft, phageFileDraft, removedFileIndices } from './phageColumns';
 
 type Group = ReturnType<typeof phageGroups>[number];
 type Build = Group['builds'][number];
@@ -32,22 +32,15 @@ function draftRow(record?: PhageRecord) {
 type Row = ReturnType<typeof draftRow>;
 type Section = { build?: Build; rows: Row[] };
 // 只有交接来源本身还没有建库和实验内容时，才可用它补录第一条。
-const emptySources = new Map<number, PhageRecord>();
 const sections = ref<Section[]>([]);
 const unassigned = [];
 for (const row of props.group.unassigned) {
-  if (hasExperiment(row) || !props.group.builds.length) {
-    unassigned.push(draftRow(row));
-  } else if (props.group.builds.some(build => build.handoffSourceId === row.id && build.library_code)) {
-    emptySources.set(row.id, row);
-  }
+  if (hasExperiment(row) || !props.group.builds.length) unassigned.push(draftRow(row));
 }
 for (const build of props.group.builds) {
+  if (build.readOnly) continue;
   const rows = build.records.filter(hasExperiment).map(draftRow);
-  if (!rows.length && build.records.length) rows.push(draftRow(build.records[0]));
-  if (!rows.length && build.library_code && (props.canCreate || emptySources.has(build.handoffSourceId!))) {
-    rows.push(draftRow());
-  }
+  if (!rows.length && build.library_code && props.canCreate) rows.push(draftRow());
   sections.value.push({ build, rows });
 }
 if (unassigned.length) sections.value.push({ rows: unassigned });
@@ -63,7 +56,7 @@ async function addRow(section: Section) {
   item?.querySelector('input')?.focus({ preventScroll: true });
 }
 
-function prepare(row: Row, build: Build | undefined, available: Map<number, PhageRecord>) {
+function prepare(row: Row, build: Build | undefined) {
   const data = new FormData();
   const values: Record<string, string> = {};
   const removed: Record<string, number[]> = {};
@@ -88,17 +81,11 @@ function prepare(row: Row, build: Build | undefined, available: Map<number, Phag
   }
   if (!Object.keys(values).length && !Object.keys(removed).length && !Array.from(data.keys()).length) return;
 
-  let record = row.record;
+  const record = row.record;
   if (!record) {
-    if (build?.library_code) values.library_code = build.library_code;
-    if (build?.handoffSourceId) {
-      record = available.get(build.handoffSourceId);
-      available.delete(build.handoffSourceId);
-    }
-    if (!record) {
-      if (!props.canCreate) throw new Error('补充多条记录需要新增噬菌体记录权限');
-      for (const { field } of sourceColumns) values[field] = String(props.group.source[field] ?? '');
-    }
+    if (!props.canCreate) throw new Error('补充多条记录需要新增噬菌体记录权限');
+    values.source_id = String(props.group.source.id);
+    if (build?.id) values.library_id = String(build.id);
   }
   if (record) {
     data.append('record_id', String(record.id));
@@ -114,12 +101,11 @@ async function submit() {
   saving.value = true;
   const saved: PhageRecord[] = [];
   try {
-    const available = new Map(emptySources);
     const pending = [];
     try {
       for (const { rows, build } of sections.value) {
         for (const row of rows) {
-          const change = prepare(row, build, available);
+          const change = prepare(row, build);
           if (change) pending.push(change);
         }
       }
@@ -130,7 +116,6 @@ async function submit() {
     for (const { row, data, record } of pending) {
       const result = await (record ? updatePhageRecord(data) : createPhageRecord(data));
       saved.push(result);
-      emptySources.delete(result.id);
       // 单条接口分别提交，后续失败重试时跳过已保存的行和附件。
       Object.assign(row, draftRow(result), { key: row.key });
     }

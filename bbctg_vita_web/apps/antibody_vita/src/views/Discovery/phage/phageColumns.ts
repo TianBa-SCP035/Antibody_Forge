@@ -102,99 +102,70 @@ export function hasExperiment(row: PhageRecord) {
   return experimentColumns.some(({ field }) => row[field] || row.files?.[field]?.length);
 }
 
-// 工单值仅用于展示和筛选，编辑仍使用原记录，不能将工单日期当成表单日期时间提交。
-export function phageViewRows(records: PhageRecord[], libraries: Record<number, PhageLibrary> = {}) {
-  return records.map(row => {
-    const order = libraries[row.id];
-    if (!order) return row;
-    const sameLibrary = !order.library_code || !row.library_code || order.library_code === row.library_code;
-    return {
-      ...row,
-      library_code: order.library_code || row.library_code,
-      effective_library_size: order.effective_library_size || (sameLibrary ? row.effective_library_size : ''),
-      library_completed_at: order.library_completed_at || (sameLibrary ? row.library_completed_at : ''),
-    };
-  });
+interface PhageSourceRow extends PhageRecord {
+  id: number;
+  revision: string;
+}
+
+interface PhageLibraryRow extends PhageLibrary {
+  id: number;
+  source_id: number;
+  revision: string;
 }
 
 interface LibraryGroup extends PhageLibrary {
+  id: number;
   key: string;
-  handoffSourceId?: number;
-  handoffId?: number;
-  handoffRevision?: string;
+  revision: string;
   records: PhageRecord[];
 }
 
 export function phageGroups(
-  rows: PhageRecord[],
-  libraries: Record<number, PhageLibrary> = {},
-  handoffs: Record<number, (PhageLibrary & { id: number; revision: string })[]> = {},
+  sources: PhageSourceRow[],
+  libraries: PhageLibraryRow[] = [],
+  experiments: PhageRecord[] = [],
+  orderViews: Record<number, PhageLibrary> = {},
 ) {
-  const groups = new Map<string, { source: PhageRecord; byLibrary: Map<string, LibraryGroup> }>();
-  for (const row of rows) {
-    // 来源为空时不能把无关记录合并；同一项目的不同小鼠批次也要分开。
-    const key = row.project_code
-      ? JSON.stringify(sourceColumns.map(({ field }) => row[field] ?? ''))
-      : `row:${row.id}`;
-    let group = groups.get(key);
-    if (!group) {
-      group = { source: row, byLibrary: new Map() };
-      groups.set(key, group);
+  return sources.map(source => {
+    const builds = libraries
+      .filter(library => library.source_id === source.id)
+      .sort((left, right) => left.id - right.id)
+      .map(library => ({
+        ...library,
+        key: String(library.id),
+        records: experiments
+          .filter(row => Number(row.library_id) === library.id)
+          .sort((left, right) => left.id - right.id),
+      }));
+    const view = orderViews[source.id];
+    if (view && !builds.some(build => build.library_code && build.library_code === view.library_code)) {
+      builds.push({
+        id: 0, source_id: source.id, revision: '', key: `order:${source.id}`, readOnly: true,
+        library_code: view.library_code || '', effective_library_size: view.effective_library_size || '',
+        library_completed_at: view.library_completed_at || '', records: [],
+      });
     }
-    const code = String(row.library_code ?? '').trim();
-    const libraryKey = code ? `code:${code}` : `row:${row.id}`;
-    let library = group.byLibrary.get(libraryKey);
-    if (!library) {
-      library = { key: libraryKey, library_code: code, effective_library_size: '', library_completed_at: '', records: [] };
-      group.byLibrary.set(libraryKey, library);
-    }
-    const linked = libraries[row.id];
-    library.effective_library_size = linked?.effective_library_size || library.effective_library_size || String(row.effective_library_size ?? '');
-    library.library_completed_at = linked?.library_completed_at || library.library_completed_at || String(row.library_completed_at ?? '');
-    library.records.push(row);
-  }
-  return Array.from(groups, ([key, { source, byLibrary }]) => {
-    // 同一文库下按记录先后排，新增在末尾；删除后后面的记录按序前移。
-    for (const library of byLibrary.values()) {
-      library.records.sort((left, right) => left.id - right.id);
-    }
-    const entries = Array.from(byLibrary.values());
-    const records = entries.flatMap(item => item.records);
-    const builds = new Map<string, LibraryGroup>();
-    const unassigned: PhageRecord[] = [];
-    for (const item of entries) {
-      if (item.library_code || item.effective_library_size || item.library_completed_at || item.records.some(row => libraries[row.id])) {
-        builds.set(item.key, item);
-      } else {
-        unassigned.push(...item.records);
-      }
-    }
-    // 交接只增加文库明细，不把交接工单当成新的噬菌体实验。
-    for (const row of records) {
-      for (const detail of handoffs[row.id] ?? []) {
-        const code = detail.library_code.trim();
-        const buildKey = code ? `code:${code}` : `handoff:${detail.id}`;
-        builds.set(buildKey, {
-          ...detail, key: buildKey, handoffSourceId: row.id, handoffId: detail.id, handoffRevision: detail.revision,
-          records: byLibrary.get(buildKey)?.records ?? [],
-        });
-      }
-    }
-    // 来源行或文库行可以没有产生数据，不计入条数，也不提供勾选。
-    const experimentEntries = Array.from(builds.values(), build => ({
-      ...build, records: build.records.filter(hasExperiment),
-    }));
-    const others = unassigned.filter(hasExperiment);
-    if (others.length) {
-      experimentEntries.push({
-        key: 'unassigned', library_code: '', effective_library_size: '', library_completed_at: '', records: others,
+    const unassigned = experiments
+      .filter(row => Number(row.source_id) === source.id && !row.library_id)
+      .sort((left, right) => left.id - right.id);
+    const records = [...builds.flatMap(build => build.records), ...unassigned];
+    const entries = builds.map(build => ({ ...build, records: build.records.filter(hasExperiment) }));
+    if (unassigned.length) {
+      entries.push({
+        id: 0, key: 'unassigned', revision: '', library_code: '', effective_library_size: '',
+        library_completed_at: '', records: unassigned.filter(hasExperiment),
       });
     }
     return {
-      key, source, records, unassigned, builds: Array.from(builds.values()),
-      entries: experimentEntries, experiments: experimentEntries.flatMap(entry => entry.records),
-      libraryRevisions: Object.fromEntries(records.flatMap(row =>
-        (handoffs[row.id] ?? []).map(detail => [detail.id, detail.revision]))),
+      key: String(source.id),
+      source,
+      records,
+      unassigned,
+      builds,
+      entries,
+      experiments: entries.flatMap(entry => entry.records),
+      libraryRevisions: Object.fromEntries(builds.filter(build => build.id).map(build => [build.id, build.revision])),
+      experimentRevisions: Object.fromEntries(records.map(row => [row.id, row.revision])),
     };
   });
 }

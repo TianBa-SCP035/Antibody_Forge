@@ -82,18 +82,17 @@ def create_record(
 @router.post("/library/save", dependencies=[require("discovery.phage.edit", audit="编辑噬菌体文库构建数据")])
 def save_library(
     record_id: int = Body(gt=0),
-    revisions: dict[int, str] = Body(min_length=1),
+    revision: str = Body(min_length=64, max_length=64),
     library_revisions: dict[int, str] = Body(),
-    record_ids: list[int] = Body(),
-    handoff_id: int | None = Body(default=None),
+    library_id: int = Body(gt=0),
     library_code: str = Body(default="", max_length=64),
     effective_library_size: str = Body(default="", max_length=64),
     library_completed_at: str = Body(default="", max_length=32),
     db: Session = Depends(get_db),
 ) -> dict:
     return success(service.save_library(
-        db, record_id, revisions=revisions, library_revisions=library_revisions, record_ids=record_ids,
-        handoff_id=handoff_id, library_code=library_code, effective_library_size=effective_library_size,
+        db, record_id, revision=revision, library_revisions=library_revisions, library_id=library_id,
+        library_code=library_code, effective_library_size=effective_library_size,
         library_completed_at=library_completed_at,
     ))
 
@@ -116,30 +115,25 @@ def update_record(
 def relocate_experiment(
     record_id: int = Path(gt=0),
     revision: str = Body(min_length=64, max_length=64),
-    library_code: str = Body(default="", max_length=64),
-    effective_library_size: str = Body(default="", max_length=64),
-    library_completed_at: str = Body(default="", max_length=32),
+    library_id: int | None = Body(default=None),
     db: Session = Depends(get_db),
     user: SysUser = Depends(get_current_user),
 ) -> dict:
     return success(service.relocate_experiment(
-        db, record_id, revision, library_code=library_code, effective_library_size=effective_library_size,
-        library_completed_at=library_completed_at, created_by=actor_name(user),
+        db, record_id, revision, library_id=library_id, created_by=actor_name(user),
     ))
 
 
 @router.post("/{record_id}/library-delete", dependencies=[require("discovery.phage.delete", audit="删除噬菌体文库构建数据")])
 def delete_library(
     record_id: int = Path(gt=0),
-    revisions: dict[int, str] = Body(min_length=1),
+    revision: str = Body(min_length=64, max_length=64),
     library_revisions: dict[int, str] = Body(),
-    record_ids: list[int] = Body(),
-    handoff_id: int | None = Body(default=None),
+    library_id: int = Body(gt=0),
     db: Session = Depends(get_db),
 ) -> dict:
     return success(service.delete_library(
-        db, record_id, revisions=revisions, library_revisions=library_revisions,
-        record_ids=record_ids, handoff_id=handoff_id,
+        db, record_id, revision=revision, library_revisions=library_revisions, library_id=library_id,
     ))
 
 
@@ -148,12 +142,14 @@ def delete_record(
     record_id: int = Path(gt=0),
     mode: Literal["selected", "all"] = Body(),
     selected_ids: list[int] = Body(),
-    revisions: dict[int, str] = Body(min_length=1),
+    revision: str = Body(min_length=64, max_length=64),
     library_revisions: dict[int, str] = Body(),
+    experiment_revisions: dict[int, str] = Body(),
     db: Session = Depends(get_db),
 ) -> dict:
     return success(service.delete_record(
-        db, record_id, mode=mode, selected_ids=selected_ids, revisions=revisions, library_revisions=library_revisions,
+        db, record_id, mode=mode, selected_ids=selected_ids, revision=revision,
+        library_revisions=library_revisions, experiment_revisions=experiment_revisions,
     ))
 
 

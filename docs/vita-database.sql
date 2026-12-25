@@ -732,24 +732,53 @@ CREATE TABLE IF NOT EXISTS discovery_workbench (
   UNIQUE KEY uk_discovery_workbench_discovery_id (discovery_id)
 ) COMMENT='抗体发现项目工作台';
 
-CREATE TABLE IF NOT EXISTS discovery_phage (
+CREATE TABLE IF NOT EXISTS discovery_phage_source (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   source_library_order_id VARCHAR(32) NULL COMMENT '来源文库工单号',
   display_handoff_status VARCHAR(16) NULL COMMENT '展示交接状态',
   project_code VARCHAR(64) NOT NULL COMMENT '项目编号',
-  phage_code VARCHAR(128) NULL COMMENT '噬菌体实验号',
-  experiment_type VARCHAR(255) NULL COMMENT '实验类型',
-  objective VARCHAR(1000) NULL COMMENT '目标',
   target_name VARCHAR(255) NULL COMMENT '靶点',
   target_type VARCHAR(128) NULL COMMENT '靶点类型',
-  project_level VARCHAR(128) NULL COMMENT '项目等级',
   pm VARCHAR(128) NULL COMMENT 'PM',
   mouse_strain VARCHAR(255) NULL COMMENT '小鼠品系',
   harvest_date DATE NULL COMMENT '剖鼠日期',
-  owner VARCHAR(128) NULL COMMENT '负责人',
+  created_by VARCHAR(64) NULL COMMENT '创建人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_discovery_phage_source_library_order (source_library_order_id),
+  KEY idx_discovery_phage_source_target (target_name),
+  KEY idx_discovery_phage_source_strain (mouse_strain)
+) COMMENT='抗体发现噬菌体来源';
+
+CREATE TABLE IF NOT EXISTS discovery_phage_library (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  source_id BIGINT NOT NULL COMMENT '噬菌体来源ID',
+  source_library_order_id VARCHAR(32) NULL COMMENT '来源文库工单号',
   library_code VARCHAR(64) NULL COMMENT '建库编号',
   effective_library_size VARCHAR(64) NULL COMMENT '有效库容',
   library_completed_at DATETIME NULL COMMENT '建库完成时间',
+  handed_by VARCHAR(64) NULL COMMENT '交接人',
+  handed_at DATETIME NULL COMMENT '交接时间',
+  created_by VARCHAR(64) NULL COMMENT '创建人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_phage_library_order (source_library_order_id),
+  UNIQUE KEY uk_phage_library_source_code (source_id, library_code),
+  KEY idx_phage_library_source (source_id),
+  CONSTRAINT fk_phage_library_source FOREIGN KEY (source_id) REFERENCES discovery_phage_source (id) ON DELETE CASCADE
+) COMMENT='抗体发现噬菌体文库构建数据';
+
+CREATE TABLE IF NOT EXISTS discovery_phage (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  source_id BIGINT NOT NULL COMMENT '噬菌体来源ID',
+  library_id BIGINT NULL COMMENT '噬菌体文库构建数据ID',
+  phage_code VARCHAR(128) NULL COMMENT '噬菌体实验号',
+  experiment_type VARCHAR(255) NULL COMMENT '实验类型',
+  objective VARCHAR(1000) NULL COMMENT '目标',
+  project_level VARCHAR(128) NULL COMMENT '项目等级',
+  owner VARCHAR(128) NULL COMMENT '负责人',
   panning_time DATETIME NULL COMMENT '淘洗时间',
   panning_antigen VARCHAR(1000) NULL COMMENT '淘洗抗原',
   panning_io VARCHAR(1000) NULL COMMENT '淘洗投入产出',
@@ -769,26 +798,12 @@ CREATE TABLE IF NOT EXISTS discovery_phage (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
-  UNIQUE KEY uk_discovery_phage_source_library_order (source_library_order_id),
-  KEY idx_discovery_phage_target (target_name),
-  KEY idx_discovery_phage_strain (mouse_strain),
-  KEY idx_discovery_phage_status (project_status)
-) COMMENT='抗体发现噬菌体记录';
-
-CREATE TABLE IF NOT EXISTS discovery_phage_library (
-  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
-  phage_id BIGINT NULL COMMENT '噬菌体来源记录ID',
-  source_library_order_id VARCHAR(32) NOT NULL COMMENT '来源文库工单号',
-  library_code VARCHAR(64) NULL COMMENT '建库编号',
-  effective_library_size VARCHAR(64) NULL COMMENT '有效库容',
-  library_completed_at DATE NULL COMMENT '建库完成时间',
-  handed_by VARCHAR(64) NOT NULL COMMENT '交接人',
-  handed_at DATETIME NOT NULL COMMENT '交接时间',
-  PRIMARY KEY (id),
-  UNIQUE KEY uk_phage_library_order (source_library_order_id),
-  KEY idx_phage_library_record (phage_id),
-  CONSTRAINT fk_phage_library_record FOREIGN KEY (phage_id) REFERENCES discovery_phage (id) ON DELETE SET NULL
-) COMMENT='噬菌体展示交接的文库构建明细';
+  KEY idx_discovery_phage_source (source_id),
+  KEY idx_discovery_phage_library (library_id),
+  KEY idx_discovery_phage_status (project_status),
+  CONSTRAINT fk_discovery_phage_source FOREIGN KEY (source_id) REFERENCES discovery_phage_source (id) ON DELETE CASCADE,
+  CONSTRAINT fk_discovery_phage_library FOREIGN KEY (library_id) REFERENCES discovery_phage_library (id) ON DELETE SET NULL
+) COMMENT='抗体发现噬菌体产生数据';
 
 CREATE TABLE IF NOT EXISTS discovery_legacy_workbench (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',

@@ -27,7 +27,7 @@ import { EDITOR_SECTIONS } from '../workbench/discoveryColumns';
 import {
   experimentColumns, experimentEditGroups, experimentViewGroups, hasExperiment, libraryColumns, phageColumns, phageColumnValues,
   phageDetailSections, phageDetailValue, phageDraft, phageFileDraft, phageGroups, phageHeaderColumns, phageRow, phageRows,
-  phageViewRows, removedFileIndices, sourceColumns, splitProjectStatus,
+  removedFileIndices, sourceColumns, splitProjectStatus,
 } from './phageColumns';
 import PhageCreateDialog from './PhageCreateDialog.vue';
 import PhageEditDialog from './PhageEditDialog.vue';
@@ -51,8 +51,9 @@ export default {
   data() {
     return {
       records: [],
-      libraries: {},
-      libraryHandoffs: {},
+      sources: [],
+      libraries: [],
+      orderViews: {},
       groups: [],
       groupDialog: null,
       libraryDrafts: [],
@@ -179,10 +180,11 @@ export default {
     async loadRecords() {
       this.loading = true;
       try {
-        const { items, libraries, library_handoffs, upload } = await listPhageRecords();
+        const { items, sources, libraries, order_views, upload } = await listPhageRecords();
         this.records = items.map(phageRow);
-        this.libraries = libraries ?? {};
-        this.libraryHandoffs = library_handoffs ?? {};
+        this.sources = sources ?? [];
+        this.libraries = libraries ?? [];
+        this.orderViews = order_views ?? {};
         this.upload = upload;
         this.getList();
       } catch {
@@ -207,10 +209,9 @@ export default {
       return /^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text} 00:00:00` : text;
     },
     resetLibraryDrafts() {
-      this.libraryDrafts = (this.activeGroup?.builds ?? []).map(build => ({
+      this.libraryDrafts = (this.activeGroup?.builds ?? []).filter(build => !build.readOnly).map(build => ({
         key: build.key,
-        handoffId: build.handoffId ?? null,
-        recordIds: build.records.map(row => row.id),
+        libraryId: build.id,
         library_code: build.library_code || '',
         effective_library_size: build.effective_library_size || '',
         library_completed_at: this.libraryMoment(build.library_completed_at),
@@ -242,8 +243,7 @@ export default {
       if (!this.canCreate || this.librarySaving) return;
       this.libraryDrafts.push({
         key: `new:${this.libraryDrafts.length + 1}:${Date.now()}`,
-        handoffId: null,
-        recordIds: [],
+        libraryId: null,
         library_code: '',
         effective_library_size: '',
         library_completed_at: '',
@@ -281,7 +281,7 @@ export default {
             }
             const data = new FormData();
             data.append('payload', JSON.stringify({
-              ...Object.fromEntries(sourceColumns.map(({ field }) => [field, String(current.source[field] ?? '')])),
+              source_id: current.source.id,
               ...values,
             }));
             await createPhageRecord(data);
@@ -295,10 +295,9 @@ export default {
             && values.library_completed_at === draft.original.library_completed_at) continue;
           await savePhageLibrary({
             record_id: current.source.id,
-            revisions: Object.fromEntries(current.records.map(item => [item.id, item.revision])),
+            revision: current.source.revision,
             library_revisions: current.libraryRevisions,
-            record_ids: draft.recordIds,
-            handoff_id: draft.handoffId,
+            library_id: draft.libraryId,
             ...values,
           });
           await this.loadRecords();
@@ -331,10 +330,9 @@ export default {
       this.librarySaving = true;
       try {
         await deletePhageLibrary(group.source.id, {
-          revisions: Object.fromEntries(group.records.map(item => [item.id, item.revision])),
+          revision: group.source.revision,
           library_revisions: group.libraryRevisions,
-          record_ids: draft.recordIds,
-          handoff_id: draft.handoffId,
+          library_id: draft.libraryId,
         });
         await this.loadRecords();
         if (this.activeGroup) this.resetLibraryDrafts();
@@ -412,10 +410,10 @@ export default {
         if (blank && !this.experimentDrafts.some(item => item.record?.id === blank.id)) record = this.originalRecord(blank.id);
         if (!record) {
           if (!this.canCreate) throw new Error('补充多条记录需要新增噬菌体记录权限');
-          for (const { field } of sourceColumns) values[field] = String(group?.source[field] ?? '');
-          if (section.library_code) values.library_code = section.library_code;
-        } else if (section.library_code && !record.library_code) {
-          values.library_code = section.library_code;
+          values.source_id = group?.source.id;
+          if (build?.id) values.library_id = build.id;
+        } else if (build?.id && !record.library_id) {
+          values.library_id = build.id;
         }
       }
       if (record) {
@@ -423,7 +421,7 @@ export default {
         data.append('record_id', String(record.id));
         data.append('revision', record.revision);
         data.append('removed', JSON.stringify(removed));
-      } else if (!Object.keys(values).some(key => !sourceColumns.some(column => column.field === key) && values[key])
+      } else if (!Object.keys(values).some(key => !['source_id', 'library_id'].includes(key) && values[key])
         && !Array.from(data.keys()).length) {
         return null;
       }
@@ -501,9 +499,7 @@ export default {
       try {
         const { updated } = await relocatePhageExperiment(record.id, {
           revision: record.revision,
-          library_code: library?.library_code ?? '',
-          effective_library_size: library?.effective_library_size ?? '',
-          library_completed_at: library ? this.libraryMoment(library.library_completed_at) : '',
+          library_id: library?.id ?? null,
         });
         this.applyEdits(updated);
         ElMessage.success(library ? '已关联到该文库构建数据' : '已挂到当前来源下');
@@ -541,8 +537,8 @@ export default {
     },
     fullGroup(row) {
       // 编辑和删除都要展示完整来源，避免筛选后遗漏同组的其他文库或记录。
-      return phageGroups(phageViewRows(this.records, this.libraries), this.libraries, this.libraryHandoffs)
-        .find(item => item.records.some(record => record.id === row.id));
+      return phageGroups(this.sources, this.libraries, this.records, this.orderViews)
+        .find(item => item.source.id === (row.source_id ?? row.id));
     },
     editGroup(row) {
       if (!this.canEdit || !this.upload || this.loading) return;
@@ -590,11 +586,8 @@ export default {
       if (!row || !this.canHandoff || this.handingOff || row.display_handoff_status === 'expanded') return;
       this.handingOff = true;
       try {
-        const { record, created, library_order_id } = await handoffPhageDisplay(row.id, row.revision);
-        const updated = phageRow(record);
-        const index = this.records.findIndex(item => item.id === row.id);
-        if (index !== -1) this.records[index] = updated;
-        this.getList();
+        const { created, library_order_id } = await handoffPhageDisplay(row.id, row.revision);
+        await this.loadRecords();
         ElMessage.success(`交接成功，${created ? '已新增' : '已关联'}噬菌体展示工单 ${library_order_id}`);
       } catch {
         // 请求拦截器显示错误。
@@ -641,15 +634,11 @@ export default {
       this.deleting = 'selected';
       try {
         const { removed_ids, updated } = await deletePhageRecord(group.source.id, {
-          mode: 'selected', selected_ids: [row.id], library_revisions: group.libraryRevisions,
-          revisions: Object.fromEntries(group.records.map(item => [item.id, item.revision])),
+          mode: 'selected', selected_ids: [row.id], revision: group.source.revision,
+          library_revisions: group.libraryRevisions, experiment_revisions: group.experimentRevisions,
         });
         const removed = new Set(removed_ids);
         this.records = this.records.filter(item => !removed.has(item.id));
-        for (const id of removed) {
-          delete this.libraries[id];
-          delete this.libraryHandoffs[id];
-        }
         this.applyEdits(updated);
         ElMessage.success('已删除该条噬菌体产生数据');
       } catch {
@@ -678,15 +667,13 @@ export default {
       this.deleting = 'all';
       try {
         const { removed_ids, updated } = await deletePhageRecord(group.source.id, {
-          mode: 'all', selected_ids: [], library_revisions: group.libraryRevisions,
-          revisions: Object.fromEntries(group.records.map(item => [item.id, item.revision])),
+          mode: 'all', selected_ids: [], revision: group.source.revision,
+          library_revisions: group.libraryRevisions, experiment_revisions: group.experimentRevisions,
         });
         const removed = new Set(removed_ids);
         this.records = this.records.filter(item => !removed.has(item.id));
-        for (const id of removed) {
-          delete this.libraries[id];
-          delete this.libraryHandoffs[id];
-        }
+        this.sources = this.sources.filter(item => item.id !== group.source.id);
+        this.libraries = this.libraries.filter(item => item.source_id !== group.source.id);
         this.experimentViewKey = null;
         this.applyEdits(updated);
         ElMessage.success('已删除该来源及其下的所有记录');
@@ -700,8 +687,8 @@ export default {
       const next = this.rows[this.detailIndex + delta];
       if (next) this.detailId = next.id;
     },
-    addRecord(records) {
-      this.records.unshift(...records.map(phageRow).reverse());
+    addRecord() {
+      this.loadRecords();
       this.resetFilters();
     },
     resetFilters() {
@@ -718,18 +705,16 @@ export default {
       const isLibrary = key => libraryColumns.some(column => column.field === key);
       const filters = (query.field_filters ?? []).filter(item => item.field !== exceptField);
       const buildFilters = filters.filter(item => isLibrary(item.field));
-      const rows = phageViewRows(this.records, this.libraries);
       const recordFilters = filters.filter(item => !isLibrary(item.field));
-      const matches = phageRows(rows, {
-        ...query, field_filters: recordFilters,
-      });
-      let groups = phageGroups(matches, this.libraries, this.libraryHandoffs);
+      const sourceFilters = recordFilters.filter(item => sourceColumns.some(column => column.field === item.field));
+      const experimentFilters = recordFilters.filter(item => !sourceColumns.some(column => column.field === item.field));
+      const matchedSources = phageRows(this.sources, { ...query, field_filters: sourceFilters });
+      const matches = phageRows(this.records, { ...query, field_filters: experimentFilters });
+      let groups = phageGroups(matchedSources, this.libraries, this.records, this.orderViews)
+        .filter(group => !experimentFilters.length || group.experiments.some(row => matches.some(item => item.id === row.id)));
       if (recordFilters.some(item => item.field === 'project_status')) {
         const matchedKeys = new Set(groups.map(group => group.key));
-        const visibleRows = phageRows(rows, {
-          ...query, field_filters: recordFilters.filter(item => item.field !== 'project_status'),
-        });
-        groups = phageGroups(visibleRows, this.libraries, this.libraryHandoffs)
+        groups = phageGroups(matchedSources, this.libraries, this.records, this.orderViews)
           .filter(group => matchedKeys.has(group.key));
       }
       if (!buildFilters.length && !isLibrary(query.sort_field)) return groups;
@@ -742,7 +727,8 @@ export default {
     fetchHeaderValues(query) {
       const groups = this.filteredGroups(query, query.field);
       const builds = libraryColumns.some(column => column.field === query.field);
-      const rows = groups.flatMap(group => builds ? group.builds : group.records);
+      const sourceField = sourceColumns.some(column => column.field === query.field);
+      const rows = groups.flatMap(group => builds ? group.builds : sourceField ? [group.source] : group.records);
       return phageColumnValues(rows, { ...query, field_filters: [] });
     },
     getList(page = this.listQuery.page, limit = this.listQuery.limit) {
@@ -867,7 +853,7 @@ export default {
               <ElButton v-if="canEdit" class="phage-edit" type="primary" size="small" :icon="Edit" :disabled="!upload || loading" @click.stop="editGroup(row)">
                 编辑
               </ElButton>
-              <ElButton v-if="canHandoff" type="success" size="small" :disabled="!upload || handingOff || records.length !== 1" @click.stop="confirmDisplayHandoff(row)">
+              <ElButton v-if="canHandoff" type="success" size="small" :disabled="!upload || handingOff || records.length > 1" @click.stop="confirmDisplayHandoff(row)">
                 交接
               </ElButton>
             </div>

@@ -27,11 +27,30 @@ export interface PhageLibrary {
   library_completed_at: string;
 }
 
+export interface PhageSource extends PhageLibrary {
+  id: number;
+  revision: string;
+  display_handoff_status: 'done' | 'expanded' | 'pending';
+  project_code: string;
+  target_name: string;
+  target_type: string;
+  pm: string;
+  mouse_strain: string;
+  harvest_date: string;
+}
+
+export interface PhageLibraryRow extends PhageLibrary {
+  id: number;
+  source_id: number;
+  revision: string;
+}
+
 export function listPhageRecords() {
   return requestClient.get<{
+    sources: PhageSource[];
+    libraries: PhageLibraryRow[];
     items: PhageRecord[];
-    libraries: Record<number, PhageLibrary>;
-    library_handoffs: Record<number, (PhageLibrary & { id: number; revision: string })[]>;
+    order_views: Record<number, PhageLibrary>;
     upload: PhageUploadRules;
   }>('/discovery/phage/list');
 }
@@ -75,44 +94,40 @@ export function updatePhageRecord(form: FormData) {
 export function deletePhageRecord(id: number, data: {
   mode: 'all' | 'selected';
   selected_ids: number[];
-  revisions: Record<number, string>;
+  revision: string;
   library_revisions: Record<number, string>;
+  experiment_revisions: Record<number, string>;
 }) {
   return requestClient.post<{ removed_ids: number[]; updated: PhageRecord[] }>(`/discovery/phage/${id}/delete`, data);
 }
 
 export function savePhageLibrary(data: {
   record_id: number;
-  revisions: Record<number, string>;
+  revision: string;
   library_revisions: Record<number, string>;
-  record_ids: number[];
-  handoff_id: number | null;
+  library_id: number;
   library_code: string;
   effective_library_size: string;
   library_completed_at: string;
 }) {
-  return requestClient.post<{
-    updated: PhageRecord[];
-    handoff: (PhageLibrary & { id: number; revision: string; phage_id: number }) | null;
-  }>('/discovery/phage/library/save', data);
+  return requestClient.post<{ library: PhageLibraryRow; source: PhageSource }>(
+    '/discovery/phage/library/save', data,
+  );
 }
 
 export function deletePhageLibrary(id: number, data: {
-  revisions: Record<number, string>;
+  revision: string;
   library_revisions: Record<number, string>;
-  record_ids: number[];
-  handoff_id: number | null;
+  library_id: number;
 }) {
-  return requestClient.post<{ removed_ids: number[]; updated: PhageRecord[]; handoff_id: number | null }>(
+  return requestClient.post<{ removed_ids: number[]; updated: PhageRecord[] }>(
     `/discovery/phage/${id}/library-delete`, data,
   );
 }
 
 export function relocatePhageExperiment(id: number, data: {
   revision: string;
-  library_code: string;
-  effective_library_size: string;
-  library_completed_at: string;
+  library_id: number | null;
 }) {
   return requestClient.post<{ updated: PhageRecord[]; created: PhageRecord | null }>(
     `/discovery/phage/${id}/relocate`, data,

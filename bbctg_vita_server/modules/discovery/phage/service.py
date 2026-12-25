@@ -1,4 +1,6 @@
-"""噬菌体独立记录与附件归档。附件仅保存原文件，不解析或解压。"""
+"""噬菌体来源、文库构建数据和产生数据。附件仅保存原文件，不解析或解压。"""
+
+from __future__ import annotations
 
 import json
 import logging
@@ -16,7 +18,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
-from models.discovery import DiscoveryPhage, DiscoveryPhageLibrary, DiscoveryWorkbench
+from models.discovery import DiscoveryPhage, DiscoveryPhageLibrary, DiscoveryPhageSource, DiscoveryWorkbench
 from models.molecular_cell import MolecularLibraryOrder
 from models.system import SysOperationLog, SysOperationLogItem
 from utils.batch_save import CONFLICT_MESSAGE
@@ -33,19 +35,20 @@ EXTENSIONS = {
     "detection_qc": DOCUMENTS + ARCHIVES,
     "sequencing_qc": (".spf", ".txt", ".clc") + FASTA + ARCHIVES,
 }
-# 页面已不再录入。列保留旧数据，历史纯文本仍可供噬菌体 NGS 交接带入。
 RETIRED_FIELDS = ("ngs_round", "ngs_qc")
 MAX_FILES = 20
 PROJECT_STATUSES = ("未开始", "进行中", "项目结题-送测单克隆", "项目结题-送测NGS", "项目结题")
-FIELDS = model_fields(
-    DiscoveryPhage, readonly=("source_library_order_id", "display_handoff_status", *EXTENSIONS, *RETIRED_FIELDS),
-)
 SOURCE_FIELDS = ("project_code", "target_name", "target_type", "pm", "mouse_strain", "harvest_date")
+LIBRARY_FIELDS = ("library_code", "effective_library_size", "library_completed_at")
 EXPERIMENT_FIELDS = (
     "phage_code", "experiment_type", "objective", "project_level", "owner", "panning_time",
     "panning_antigen", "panning_io", "positive_rate", "submit_sample_name", "submit_date", "remark",
     "ngs_batch", "ngs_concentration", "ngs_date", "project_status", *EXTENSIONS,
 )
+SOURCE_WRITE = model_fields(DiscoveryPhageSource, readonly=("source_library_order_id", "display_handoff_status"))
+LIBRARY_WRITE = model_fields(DiscoveryPhageLibrary, readonly=("source_id", "source_library_order_id", "handed_by", "handed_at"))
+EXPERIMENT_WRITE = model_fields(DiscoveryPhage, readonly=("source_id", "library_id", *EXTENSIONS, *RETIRED_FIELDS))
+FIELDS = {**SOURCE_WRITE, **LIBRARY_WRITE, **EXPERIMENT_WRITE}
 PHAGE_PROJECT_CODE = replace(FIELDS["project_code"], label="来源")
 WORKBENCH_DETAIL_FIELDS = (
     "project_code", "experiment_id", "pm", "study_type", "target_name", "target_codes",
@@ -60,40 +63,39 @@ def _root() -> Path:
     return get_settings().repository_root / "uploads" / "discovery_phage"
 
 
-def _resolve_legacy_status(db: Session, rows: list[DiscoveryPhage]) -> None:
-    """旧记录没有状态，只按成功的展开创建日志识别，读取时不回写业务行。"""
-    legacy = {str(row.id): row for row in rows if row.display_handoff_status is None}
-    if not legacy:
-        return
-    expanded = set(db.scalars(
-        select(SysOperationLogItem.entity_id)
-        .join(SysOperationLog, SysOperationLog.id == SysOperationLogItem.log_id)
-        .where(
-            SysOperationLogItem.table_name == DiscoveryPhage.__tablename__,
-            SysOperationLogItem.change_type == "create",
-            SysOperationLogItem.entity_id.in_(legacy.keys()),
-            SysOperationLog.operation_name == "展开并新增噬菌体记录",
-            SysOperationLog.result == "success",
-        )
-    ))
-    for key, row in legacy.items():
-        set_committed_value(row, "display_handoff_status", "expanded" if key in expanded else "pending")
-
-
 def _field_text(value: object) -> str:
     if value is None or value == "":
         return ""
     if isinstance(value, Decimal):
         text = format(value, "f")
         return text.rstrip("0").rstrip(".") if "." in text else text
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M:%S")
     return str(value)
 
 
-def _record(row: DiscoveryPhage) -> dict:
-    result = {key: _field_text(getattr(row, key)) for key in FIELDS}
+def _revision(parts: list[object]) -> str:
+    return sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _source_record(row: DiscoveryPhageSource) -> dict:
+    result = {key: _field_text(getattr(row, key)) for key in SOURCE_FIELDS}
     result["display_handoff_status"] = row.display_handoff_status
-    files = {}
-    keys = {}
+    result["source_library_order_id"] = row.source_library_order_id or ""
+    return {"id": row.id, **result, "revision": _revision([row.id, result])}
+
+
+def _library_record(row: DiscoveryPhageLibrary) -> dict:
+    result = {key: _field_text(getattr(row, key)) for key in LIBRARY_FIELDS}
+    result["source_id"] = row.source_id
+    result["source_library_order_id"] = row.source_library_order_id or ""
+    return {"id": row.id, **result, "revision": _revision([row.id, result])}
+
+
+def _experiment_files(row: DiscoveryPhage) -> tuple[dict, dict, dict]:
+    result = {key: _field_text(getattr(row, key)) for key in EXPERIMENT_WRITE}
+    files: dict[str, list[str]] = {}
+    keys: dict[str, list[str]] = {}
     for key in EXTENSIONS:
         entries = getattr(row, key)
         if isinstance(entries, str):
@@ -104,65 +106,110 @@ def _record(row: DiscoveryPhage) -> dict:
     legacy_qc = getattr(row, "ngs_qc")
     if isinstance(legacy_qc, str):
         result["ngs_qc"] = legacy_qc
-    # 同名附件替换也算变更，存储键不下发到浏览器。
-    revision = sha256(json.dumps([row.id, result, keys], sort_keys=True).encode()).hexdigest()
+    return result, files, keys
+
+
+def _record(
+    row: DiscoveryPhage,
+    source: DiscoveryPhageSource | None = None,
+    library: DiscoveryPhageLibrary | None = None,
+) -> dict:
+    result, files, keys = _experiment_files(row)
+    if source is not None:
+        result.update({key: _field_text(getattr(source, key)) for key in SOURCE_FIELDS})
+        result["display_handoff_status"] = source.display_handoff_status
+        result["source_revision"] = _source_record(source)["revision"]
+    if library is not None:
+        result.update({key: _field_text(getattr(library, key)) for key in LIBRARY_FIELDS})
+        result["library_revision"] = _library_record(library)["revision"]
+    else:
+        result.update({key: "" for key in LIBRARY_FIELDS})
+    result["source_id"] = row.source_id
+    result["library_id"] = row.library_id
+    revision = _revision([row.id, row.source_id, row.library_id, result, keys])
     return {"id": row.id, **result, "files": files, "revision": revision}
 
 
-def _library_revision(detail: DiscoveryPhageLibrary) -> str:
-    values = [detail.id, detail.phage_id, detail.library_code, detail.effective_library_size,
-              detail.library_completed_at, detail.handed_at]
-    return sha256(json.dumps(values, default=str).encode()).hexdigest()
+def _joined(db: Session, row: DiscoveryPhage) -> dict:
+    source = db.get(DiscoveryPhageSource, row.source_id)
+    library = db.get(DiscoveryPhageLibrary, row.library_id) if row.library_id else None
+    return _record(row, source, library)
+
+
+def _resolve_legacy_status(db: Session, rows: list[DiscoveryPhageSource]) -> None:
+    """旧记录没有状态，只按成功的展开创建日志识别，读取时不回写业务行。"""
+    legacy = {str(row.id): row for row in rows if row.display_handoff_status is None}
+    if not legacy:
+        return
+    expanded = set(db.scalars(
+        select(SysOperationLogItem.entity_id)
+        .join(SysOperationLog, SysOperationLog.id == SysOperationLogItem.log_id)
+        .where(
+            SysOperationLogItem.table_name.in_((DiscoveryPhageSource.__tablename__, DiscoveryPhage.__tablename__)),
+            SysOperationLogItem.change_type == "create",
+            SysOperationLogItem.entity_id.in_(legacy.keys()),
+            SysOperationLog.operation_name == "展开并新增噬菌体记录",
+            SysOperationLog.result == "success",
+        )
+    ))
+    for key, row in legacy.items():
+        set_committed_value(row, "display_handoff_status", "expanded" if key in expanded else "pending")
 
 
 def list_records(db: Session, *, show_libraries: bool = False) -> dict:
-    """关联展示工单的三项只读数据单独返回，不写入噬菌体表单或记录版本。"""
-    rows = list(db.scalars(select(DiscoveryPhage).order_by(DiscoveryPhage.id.desc())))
-    _resolve_legacy_status(db, rows)
-    # 已交接的数据归噬菌体页面查看。独立明细不生成实验行，也不随工单后续编辑变化。
-    handoffs: dict[int, list[dict]] = {}
-    transferred = set()
-    details = select(DiscoveryPhageLibrary).where(
-        DiscoveryPhageLibrary.phage_id.is_not(None),
-    ).order_by(DiscoveryPhageLibrary.id)
-    for detail in db.scalars(details):
-        transferred.add(detail.source_library_order_id)
-        handoffs.setdefault(detail.phage_id, []).append({
-            "id": detail.id,
-            "revision": _library_revision(detail),
-            "library_code": detail.library_code or "",
-            "effective_library_size": detail.effective_library_size or "",
-            "library_completed_at": detail.library_completed_at or "",
-        })
-    libraries = {}
-    if show_libraries and any(row.source_library_order_id for row in rows):
-        order = MolecularLibraryOrder
+    """按来源、文库、产生数据三表返回。未交接工单只给有文库权限的人看。"""
+    sources = list(db.scalars(select(DiscoveryPhageSource).order_by(DiscoveryPhageSource.id.desc())))
+    _resolve_legacy_status(db, sources)
+    libraries = list(db.scalars(select(DiscoveryPhageLibrary).order_by(DiscoveryPhageLibrary.id)))
+    experiments = list(db.scalars(select(DiscoveryPhage).order_by(DiscoveryPhage.id.desc())))
+    source_map = {row.id: row for row in sources}
+    library_map = {row.id: row for row in libraries}
+    items = [_record(row, source_map.get(row.source_id), library_map.get(row.library_id) if row.library_id else None)
+             for row in experiments]
+    order_views = {}
+    if show_libraries:
+        transferred = {row.source_library_order_id for row in libraries if row.source_library_order_id}
         linked = select(
-            DiscoveryPhage.id, order.library_order_id, order.library_code, order.effective_library_size, order.finished_at,
-        ).join(order, order.library_order_id == DiscoveryPhage.source_library_order_id).where(
-            order.build_type == "phage_display",
-        )
-        for record_id, order_id, code, size, finished_at in db.execute(linked):
+            DiscoveryPhageSource.id, MolecularLibraryOrder.library_code,
+            MolecularLibraryOrder.effective_library_size, MolecularLibraryOrder.finished_at,
+            MolecularLibraryOrder.library_order_id,
+        ).join(
+            MolecularLibraryOrder, MolecularLibraryOrder.library_order_id == DiscoveryPhageSource.source_library_order_id,
+        ).where(MolecularLibraryOrder.build_type == "phage_display")
+        for source_id, code, size, finished_at, order_id in db.execute(linked):
             if order_id in transferred:
                 continue
-            libraries[record_id] = {
+            order_views[source_id] = {
                 "library_code": code or "",
                 "effective_library_size": size or "",
                 "library_completed_at": finished_at.isoformat() if finished_at else "",
             }
     return {
-        "items": [_record(row) for row in rows],
-        "libraries": libraries,
-        "library_handoffs": handoffs,
+        "sources": [_source_record(row) for row in sources],
+        "libraries": [_library_record(row) for row in libraries],
+        "items": items,
+        "order_views": order_views,
         "upload": {"extensions": EXTENSIONS, "max_bytes": get_settings().upload_max_bytes, "max_files": MAX_FILES},
     }
 
 
+def _source_for_detail(db: Session, record_id: int) -> DiscoveryPhageSource:
+    source = db.get(DiscoveryPhageSource, record_id)
+    if source is not None:
+        return source
+    experiment = db.get(DiscoveryPhage, record_id)
+    if experiment is None:
+        raise NotFoundError("噬菌体记录不存在")
+    source = db.get(DiscoveryPhageSource, experiment.source_id)
+    if source is None:
+        raise NotFoundError("噬菌体记录不存在")
+    return source
+
+
 def workbench_detail(db: Session, record_id: int) -> dict:
     """优先按建库工单定位来源；无来源时只认项目编号唯一匹配的安排。"""
-    row = db.get(DiscoveryPhage, record_id)
-    if row is None:
-        raise NotFoundError("噬菌体记录不存在")
+    row = _source_for_detail(db, record_id)
+    libraries = list(db.scalars(select(DiscoveryPhageLibrary).where(DiscoveryPhageLibrary.source_id == row.id)))
     source_id = None
     if row.source_library_order_id:
         source_id = db.scalar(select(MolecularLibraryOrder.source_discovery_id).where(
@@ -170,10 +217,11 @@ def workbench_detail(db: Session, record_id: int) -> dict:
         ))
         if not source_id:
             return {"item": None, "message": "未找到关联工单的发现安排"}
-    elif row.library_code:
+    elif any(item.library_code for item in libraries):
+        codes = [item.library_code for item in libraries if item.library_code]
         source_id = db.scalar(select(MolecularLibraryOrder.source_discovery_id).where(
-            MolecularLibraryOrder.library_code == row.library_code,
-        ))
+            MolecularLibraryOrder.library_code == codes[0],
+        )) if len(codes) == 1 else None
     query = select(DiscoveryWorkbench)
     if row.project_code:
         query = query.where(DiscoveryWorkbench.project_code == row.project_code)
@@ -194,7 +242,7 @@ def create_from_workbench(db: Session, source: DiscoveryWorkbench, library: Mole
     """随展示工单一起提交，只保存工作台六项快照和内部关联。"""
     from modules.molecular_cell.transfection.service import infer_target_type
 
-    db.add(DiscoveryPhage(
+    db.add(DiscoveryPhageSource(
         source_library_order_id=library.library_order_id,
         project_code=(source.project_code or "").strip(),
         target_name=source.target_name,
@@ -206,14 +254,13 @@ def create_from_workbench(db: Session, source: DiscoveryWorkbench, library: Mole
     ))
 
 
-def fill_from_library(row: DiscoveryPhage, library: MolecularLibraryOrder) -> None:
-    """只回填本工单的三项建库信息，重复交接时不以空值清除已有内容。"""
-    if code := (library.library_code or "").strip():
-        row.library_code = code
-    if size := (library.effective_library_size or "").strip():
-        row.effective_library_size = size
-    if library.received_on:
-        row.library_completed_at = datetime.combine(library.received_on, datetime.min.time())
+def _parse_datetime(value: str, label: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+    except ValueError as exc:
+        raise ValueError(f"{label}格式应为 YYYY-MM-DD HH:mm:ss") from exc
 
 
 def _fields(payload: str) -> dict:
@@ -221,18 +268,24 @@ def _fields(payload: str) -> dict:
         data = json.loads(payload)
     except json.JSONDecodeError as exc:
         raise ValueError("表单格式不正确") from exc
-    if not isinstance(data, dict) or data.keys() - FIELDS.keys():
+    allowed = set(FIELDS) | {"source_id", "library_id"}
+    if not isinstance(data, dict) or data.keys() - allowed:
         raise ValueError("表单包含无效字段")
-    values = {}
+    values: dict = {}
     for key, value in data.items():
+        if key in {"source_id", "library_id"}:
+            if value in ("", None):
+                values[key] = None
+            elif isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
+                values[key] = int(value)
+            else:
+                raise ValueError("表单格式不正确")
+            continue
         field = PHAGE_PROJECT_CODE if key == "project_code" else FIELDS[key]
         if not isinstance(value, str):
             raise ValueError(f"{field.label}格式不正确")
         if key in ("library_completed_at", "panning_time"):
-            try:
-                values[key] = datetime.strptime(value, "%Y-%m-%d %H:%M:%S") if value else None
-            except ValueError as exc:
-                raise ValueError(f"{field.label}格式应为 YYYY-MM-DD HH:mm:ss") from exc
+            values[key] = _parse_datetime(value, field.label)
         elif key == "ngs_concentration":
             text = value.strip()
             if not text:
@@ -250,16 +303,101 @@ def _fields(payload: str) -> dict:
     return values
 
 
+def _source_key(values: dict) -> tuple:
+    return tuple(values.get(key) or "" for key in SOURCE_FIELDS)
+
+
+def _find_source(db: Session, values: dict) -> DiscoveryPhageSource | None:
+    source_id = values.get("source_id")
+    if source_id:
+        row = db.get(DiscoveryPhageSource, source_id)
+        if row is None:
+            raise NotFoundError("噬菌体来源不存在")
+        return row
+    project_code = (values.get("project_code") or "").strip()
+    if not project_code:
+        return None
+    key = _source_key(values)
+    rows = db.scalars(select(DiscoveryPhageSource).where(DiscoveryPhageSource.project_code == project_code)).all()
+    matches = [row for row in rows if _source_key({field: getattr(row, field) for field in SOURCE_FIELDS}) == key]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _library_code(value: object) -> str | None:
+    text = str(value or "").strip()
+    return text or None
+
+
+def _find_library(db: Session, source_id: int, values: dict) -> DiscoveryPhageLibrary | None:
+    library_id = values.get("library_id")
+    if library_id:
+        row = db.get(DiscoveryPhageLibrary, library_id)
+        if row is None or row.source_id != source_id:
+            raise ValueError("文库构建数据不属于当前来源")
+        return row
+    code = _library_code(values.get("library_code"))
+    if not code:
+        return None
+    return db.scalar(select(DiscoveryPhageLibrary).where(
+        DiscoveryPhageLibrary.source_id == source_id,
+        DiscoveryPhageLibrary.library_code == code,
+    ))
+
+
+def _has_experiment_values(values: dict, uploads: dict[str, list[UploadFile]]) -> bool:
+    return any(values.get(field) not in (None, "") for field in EXPERIMENT_FIELDS if field not in EXTENSIONS) or any(
+        uploads.get(field) for field in EXTENSIONS
+    )
+
+
+def _has_library_values(values: dict) -> bool:
+    return any(values.get(field) not in (None, "") for field in LIBRARY_FIELDS)
+
+
 def create_record(db: Session, payload: str, uploads: dict[str, list[UploadFile]], created_by: str) -> dict:
     values = _fields(payload)
-    if not values.get("project_code"):
-        raise ValueError(f"请填写{PHAGE_PROJECT_CODE.label}")
-    return _save(db, DiscoveryPhage(**values, created_by=created_by), uploads, {})
+    source = _find_source(db, values)
+    if source is None:
+        if not values.get("project_code"):
+            raise ValueError(f"请填写{PHAGE_PROJECT_CODE.label}")
+        source = DiscoveryPhageSource(
+            **{key: values.get(key) for key in SOURCE_FIELDS},
+            created_by=created_by,
+        )
+        db.add(source)
+        db.flush()
+    library = None
+    if _has_library_values(values) or values.get("library_id"):
+        library = _find_library(db, source.id, values)
+        if library is None:
+            code = _library_code(values.get("library_code"))
+            library = DiscoveryPhageLibrary(
+                source_id=source.id,
+                library_code=code,
+                effective_library_size=values.get("effective_library_size") or None,
+                library_completed_at=values.get("library_completed_at"),
+                created_by=created_by,
+            )
+            db.add(library)
+            db.flush()
+    if not _has_experiment_values(values, uploads):
+        db.commit()
+        result = _source_record(source)
+        if library is not None:
+            result.update({key: _field_text(getattr(library, key)) for key in LIBRARY_FIELDS})
+            result["library_id"] = library.id
+        result["source_id"] = source.id
+        return result
+    row = DiscoveryPhage(
+        source_id=source.id,
+        library_id=library.id if library is not None else None,
+        created_by=created_by,
+        **{key: values.get(key) for key in EXPERIMENT_WRITE if key in values},
+    )
+    return _save(db, row, uploads, {})
 
 
-def _checked_source(
-    db: Session, record_id: int, revision: str, removed: str,
-) -> tuple[DiscoveryPhage, dict]:
+def _checked_experiment(db: Session, record_id: int, revision: str, removed: str) -> tuple[DiscoveryPhage, dict]:
     try:
         removals = json.loads(removed)
     except json.JSONDecodeError as exc:
@@ -269,27 +407,49 @@ def _checked_source(
     row = db.scalar(select(DiscoveryPhage).where(DiscoveryPhage.id == record_id).with_for_update())
     if row is None:
         raise NotFoundError("噬菌体记录不存在")
-    _resolve_legacy_status(db, [row])
-    if _record(row)["revision"] != revision:
+    if _joined(db, row)["revision"] != revision:
         raise ConflictError(CONFLICT_MESSAGE)
     return row, removals
+
+
+def _handoff_source(db: Session, record_id: int) -> DiscoveryPhageSource:
+    source = db.scalar(select(DiscoveryPhageSource).where(DiscoveryPhageSource.id == record_id).with_for_update())
+    if source is not None:
+        return source
+    experiment = db.get(DiscoveryPhage, record_id)
+    if experiment is None:
+        raise NotFoundError("噬菌体记录不存在")
+    source = db.scalar(select(DiscoveryPhageSource).where(
+        DiscoveryPhageSource.id == experiment.source_id,
+    ).with_for_update())
+    if source is None:
+        raise NotFoundError("噬菌体记录不存在")
+    return source
 
 
 def handoff_display(
     db: Session, record_id: int, revision: str, created_by: str, scope: frozenset[str] | None,
 ) -> dict:
-    """锁定当前记录，展示工单、关联和交接状态一起提交。"""
+    """锁定当前来源，展示工单、关联和交接状态一起提交。"""
     from modules.molecular_cell.library_orders import service as library_service
 
-    row, _ = _checked_source(db, record_id, revision, "{}")
-    if row.display_handoff_status == "expanded":
+    source = _handoff_source(db, record_id)
+    _resolve_legacy_status(db, [source])
+    experiments = list(db.scalars(select(DiscoveryPhage).where(DiscoveryPhage.source_id == source.id)))
+    current = _source_record(source)
+    if revision not in {current["revision"], *(_joined(db, row)["revision"] for row in experiments)}:
+        raise ConflictError(CONFLICT_MESSAGE)
+    if source.display_handoff_status == "expanded":
         raise ValueError("该历史记录不能交接至噬菌体展示")
-    order, created = library_service.handoff_from_phage(db, row, created_by, scope)
-    row.source_library_order_id = order.library_order_id
-    row.display_handoff_status = "done"
-    result = {"record": _record(row), "created": created, "library_order_id": order.library_order_id}
+    sample = experiments[0] if len(experiments) == 1 else None
+    order, created = library_service.handoff_from_phage(db, source, sample, created_by, scope)
+    source.source_library_order_id = order.library_order_id
+    source.display_handoff_status = "done"
     db.commit()
-    return result
+    result = _source_record(source)
+    if sample is not None:
+        result = _joined(db, sample)
+    return {"record": result, "created": created, "library_order_id": order.library_order_id}
 
 
 def handoff_ngs(
@@ -299,8 +459,9 @@ def handoff_ngs(
     """只接收样品表单字段，按文库构建的保存规则新建工单，不改原记录。"""
     from modules.molecular_cell.library_orders import service as library_service
 
-    row, _ = _checked_source(db, record_id, revision, "{}")
-    if row.display_handoff_status not in ("done", "expanded"):
+    row, _ = _checked_experiment(db, record_id, revision, "{}")
+    source = db.get(DiscoveryPhageSource, row.source_id)
+    if source is None or source.display_handoff_status not in ("done", "expanded"):
         raise ValueError("请先交接至噬菌体展示")
     fields = library_service.PHAGE_NGS_SAMPLE_FIELDS
     if sample.keys() - fields - {"target_codes"} or not isinstance(sample.get("target_codes", []), list):
@@ -326,14 +487,15 @@ def handoff_detection(db: Session, record_id: int, revision: str, data: dict[str
     """按当前版本交接至检测与合成，文件来源只认本条记录的单克隆测序质控。"""
     from modules.molecular_cell.detection_synthesis import service as detection
 
-    row, _ = _checked_source(db, record_id, revision, "{}")
-    if row.display_handoff_status not in ("done", "expanded"):
+    row, _ = _checked_experiment(db, record_id, revision, "{}")
+    source = db.get(DiscoveryPhageSource, row.source_id)
+    if source is None or source.display_handoff_status not in ("done", "expanded"):
         raise ValueError("请先交接至噬菌体展示")
     values = {
-        "project_code": row.project_code,
-        "target_name": row.target_name or "",
-        "pm": row.pm or "",
-        "mouse_strain": row.mouse_strain or "",
+        "project_code": source.project_code,
+        "target_name": source.target_name or "",
+        "pm": source.pm or "",
+        "mouse_strain": source.mouse_strain or "",
         **data,
     }
     files = []
@@ -346,328 +508,160 @@ def update_record(
     db: Session, record_id: int, revision: str, payload: str, uploads: dict[str, list[UploadFile]], removed: str,
 ) -> dict:
     values = _fields(payload)
-    row, removals = _checked_source(db, record_id, revision, removed)
+    row, removals = _checked_experiment(db, record_id, revision, removed)
+    source = db.get(DiscoveryPhageSource, row.source_id)
+    if source is None:
+        raise NotFoundError("噬菌体记录不存在")
     if "project_code" in values and not values["project_code"]:
-        if row.project_code:
+        if source.project_code:
             raise ValueError(f"请填写{PHAGE_PROJECT_CODE.label}")
-        # 允许交接时已缺项目编号的记录先补其他字段。
         values["project_code"] = ""
-    for key, value in values.items():
-        setattr(row, key, value)
+    for key in SOURCE_FIELDS:
+        if key in values:
+            setattr(source, key, values[key])
+    if "library_id" in values or any(key in values for key in LIBRARY_FIELDS):
+        library = _find_library(db, source.id, {**values, "library_id": values.get("library_id", row.library_id)})
+        if library is None and _has_library_values(values):
+            library = DiscoveryPhageLibrary(
+                source_id=source.id,
+                library_code=_library_code(values.get("library_code")),
+                effective_library_size=values.get("effective_library_size") or None,
+                library_completed_at=values.get("library_completed_at"),
+                created_by=row.created_by,
+            )
+            db.add(library)
+            db.flush()
+        row.library_id = library.id if library is not None else None
+    for key in EXPERIMENT_WRITE:
+        if key in values:
+            setattr(row, key, values[key])
     return _save(db, row, uploads, removals)
 
 
-def _locked_group(
-    db: Session, record_id: int, revisions: dict[int, str], library_revisions: dict[int, str],
-) -> tuple[list[DiscoveryPhage], list[DiscoveryPhageLibrary]]:
-    source = db.get(DiscoveryPhage, record_id)
+def _locked_source(
+    db: Session, source_id: int, source_revision: str, library_revisions: dict[int, str],
+) -> tuple[DiscoveryPhageSource, list[DiscoveryPhageLibrary], list[DiscoveryPhage]]:
+    source = db.scalar(select(DiscoveryPhageSource).where(DiscoveryPhageSource.id == source_id).with_for_update())
+    if source is None:
+        experiment = db.get(DiscoveryPhage, source_id)
+        if experiment is None:
+            raise NotFoundError("噬菌体记录不存在")
+        source = db.scalar(select(DiscoveryPhageSource).where(
+            DiscoveryPhageSource.id == experiment.source_id,
+        ).with_for_update())
     if source is None:
         raise NotFoundError("噬菌体记录不存在")
-
-    def group_key(row: DiscoveryPhage) -> tuple:
-        return tuple(getattr(row, key) or "" for key in SOURCE_FIELDS)
-
-    key = group_key(source)
-    query = select(DiscoveryPhage)
-    if source.project_code:
-        target = DiscoveryPhage.target_name
-        query = query.where(
-            DiscoveryPhage.project_code == source.project_code,
-            target == source.target_name if source.target_name else (target.is_(None) | (target == "")),
-        )
-    else:
-        query = query.where(DiscoveryPhage.id == record_id)
-    locked = db.scalars(query.order_by(DiscoveryPhage.id).with_for_update().execution_options(populate_existing=True))
-    rows = [row for row in locked if group_key(row) == key]
-    _resolve_legacy_status(db, rows)
-    if record_id not in revisions or {row.id: _record(row)["revision"] for row in rows} != revisions:
+    _resolve_legacy_status(db, [source])
+    if _source_record(source)["revision"] != source_revision:
         raise ConflictError(CONFLICT_MESSAGE)
-    details = db.scalars(select(DiscoveryPhageLibrary).where(
-        DiscoveryPhageLibrary.phage_id.in_(revisions.keys()),
-    ).order_by(DiscoveryPhageLibrary.id).with_for_update().execution_options(populate_existing=True)).all()
-    if {detail.id: _library_revision(detail) for detail in details} != library_revisions:
+    libraries = list(db.scalars(select(DiscoveryPhageLibrary).where(
+        DiscoveryPhageLibrary.source_id == source.id,
+    ).order_by(DiscoveryPhageLibrary.id).with_for_update()))
+    if {row.id: _library_record(row)["revision"] for row in libraries} != library_revisions:
         raise ConflictError("文库构建数据已变化，请刷新后重试")
-    return rows, list(details)
+    experiments = list(db.scalars(select(DiscoveryPhage).where(
+        DiscoveryPhage.source_id == source.id,
+    ).order_by(DiscoveryPhage.id).with_for_update()))
+    return source, libraries, experiments
 
 
-def _library_values(library_code: str, effective_library_size: str, library_completed_at: str) -> dict:
-    return _fields(json.dumps({
+def save_library(
+    db: Session, record_id: int, *, revision: str, library_revisions: dict[int, str],
+    library_id: int, library_code: str, effective_library_size: str, library_completed_at: str,
+) -> dict:
+    """改一条文库构建数据。产生数据通过 library_id 跟随，不再逐行抄写。"""
+    values = _fields(json.dumps({
         "library_code": library_code,
         "effective_library_size": effective_library_size,
         "library_completed_at": library_completed_at,
     }))
-
-
-def _has_experiment(row: DiscoveryPhage) -> bool:
-    return any(getattr(row, field) for field in EXPERIMENT_FIELDS)
-
-
-def save_library(
-    db: Session, record_id: int, *, revisions: dict[int, str], library_revisions: dict[int, str],
-    record_ids: list[int], handoff_id: int | None, library_code: str, effective_library_size: str,
-    library_completed_at: str,
-) -> dict:
-    """改一条文库构建数据。同编号的产生数据一起改，交接快照同步更新。"""
-    values = _library_values(library_code, effective_library_size, library_completed_at)
-    rows, details = _locked_group(db, record_id, revisions, library_revisions)
-    selected = set(record_ids)
-    if len(selected) != len(record_ids) or not selected.issubset(revisions):
-        raise ValueError("文库构建数据范围不正确")
-    detail = next((item for item in details if item.id == handoff_id), None) if handoff_id else None
-    if handoff_id and detail is None:
-        raise ValueError("文库构建数据范围不正确")
-    if not selected and detail is None:
+    source, libraries, _experiments = _locked_source(db, record_id, revision, library_revisions)
+    library = next((item for item in libraries if item.id == library_id), None)
+    if library is None:
         raise ValueError("请选择要修改的文库构建数据")
-    code = (values.get("library_code") or "").strip()
-    if code:
-        others = [
-            row for row in rows
-            if row.id not in selected and (row.library_code or "").strip() == code
-        ]
-        other_details = [
-            item for item in details
-            if item.id != handoff_id and (item.library_code or "").strip() == code
-        ]
-        if others or other_details:
-            raise ValueError("建库编号不能重复")
-    updated = []
-    for row in rows:
-        if row.id not in selected:
-            continue
-        for key, value in values.items():
-            setattr(row, key, value)
-        updated.append(_record(row))
-    if detail is not None:
-        detail.library_code = values.get("library_code") or None
-        detail.effective_library_size = values.get("effective_library_size") or None
-        completed = values.get("library_completed_at")
-        detail.library_completed_at = completed.strftime("%Y-%m-%d") if completed else None
+    code = _library_code(values.get("library_code"))
+    if code and any(item.id != library.id and item.library_code == code for item in libraries):
+        raise ValueError("建库编号不能重复")
+    library.library_code = code
+    library.effective_library_size = values.get("effective_library_size") or None
+    library.library_completed_at = values.get("library_completed_at")
     db.commit()
-    handoff = None
-    if detail is not None:
-        handoff = {
-            "id": detail.id,
-            "revision": _library_revision(detail),
-            "library_code": detail.library_code or "",
-            "effective_library_size": detail.effective_library_size or "",
-            "library_completed_at": detail.library_completed_at or "",
-            "phage_id": detail.phage_id,
-        }
-    return {"updated": updated, "handoff": handoff}
-
-
-def _library_identity(row: DiscoveryPhage) -> tuple[str, str, str]:
-    completed = row.library_completed_at.strftime("%Y-%m-%d %H:%M:%S") if row.library_completed_at else ""
-    return ((row.library_code or "").strip(), row.effective_library_size or "", completed)
-
-
-def _library_still_present(
-    rows: list[DiscoveryPhage], details: list[DiscoveryPhageLibrary], identity: tuple[str, str, str], skip_id: int,
-) -> bool:
-    code, size, completed = identity
-    if not (code or size or completed):
-        return True
-    if code and any(detail.phage_id and (detail.library_code or "").strip() == code for detail in details):
-        return True
-    for row in rows:
-        if row.id == skip_id:
-            continue
-        current = _library_identity(row)
-        if code and current[0] == code:
-            return True
-        if not code and current == identity:
-            return True
-    return False
+    return {"library": _library_record(library), "source": _source_record(source)}
 
 
 def relocate_experiment(
-    db: Session, record_id: int, revision: str, *, library_code: str, effective_library_size: str,
-    library_completed_at: str, created_by: str,
+    db: Session, record_id: int, revision: str, *, library_id: int | None, created_by: str,
 ) -> dict:
-    """把一条产生数据改挂到目标文库；文库字段都空时改挂回主表来源。原库没有其他挂载时另留一条建库记录。"""
-    row, _ = _checked_source(db, record_id, revision, "{}")
-    if not _has_experiment(row):
-        raise ValueError("只能移动噬菌体产生数据")
-    if library_code.strip() or effective_library_size.strip() or library_completed_at.strip():
-        if not library_code.strip():
+    """把一条产生数据改挂到目标文库；library_id 为空时挂回当前来源。"""
+    row, _ = _checked_experiment(db, record_id, revision, "{}")
+    if library_id:
+        library = db.get(DiscoveryPhageLibrary, library_id)
+        if library is None or library.source_id != row.source_id:
+            raise ValueError("文库构建数据不属于当前来源")
+        if not (library.library_code or "").strip():
             raise ValueError("该文库暂无建库编号，不能关联")
-        values = _library_values(library_code.strip(), effective_library_size, library_completed_at)
+        row.library_id = library.id
     else:
-        values = {"library_code": None, "effective_library_size": None, "library_completed_at": None}
-    previous = _library_identity(row)
-
-    def group_key(item: DiscoveryPhage) -> tuple:
-        return tuple(getattr(item, key) or "" for key in SOURCE_FIELDS)
-
-    key = group_key(row)
-    query = select(DiscoveryPhage)
-    if row.project_code:
-        target = DiscoveryPhage.target_name
-        query = query.where(
-            DiscoveryPhage.project_code == row.project_code,
-            target == row.target_name if row.target_name else (target.is_(None) | (target == "")),
-        )
-    else:
-        query = query.where(DiscoveryPhage.id == record_id)
-    locked = db.scalars(query.order_by(DiscoveryPhage.id).with_for_update().execution_options(populate_existing=True))
-    rows = [item for item in locked if group_key(item) == key]
-    current = next(item for item in rows if item.id == record_id)
-    if _record(current)["revision"] != revision:
-        raise ConflictError(CONFLICT_MESSAGE)
-    details = list(db.scalars(select(DiscoveryPhageLibrary).where(
-        DiscoveryPhageLibrary.phage_id.in_([item.id for item in rows]),
-    ).with_for_update()))
-    for field, value in values.items():
-        setattr(current, field, value)
-    updated = [_record(current)]
-    created = None
-    if not _library_still_present(rows, details, previous, current.id):
-        kept = DiscoveryPhage(
-            **{field: getattr(current, field) for field in SOURCE_FIELDS},
-            library_code=previous[0] or None,
-            effective_library_size=previous[1] or None,
-            library_completed_at=datetime.strptime(previous[2], "%Y-%m-%d %H:%M:%S") if previous[2] else None,
-            created_by=created_by,
-        )
-        db.add(kept)
-        db.flush()
-        created = _record(kept)
-        updated.append(created)
+        row.library_id = None
     db.commit()
-    return {"updated": updated, "created": created}
+    return {"updated": [_joined(db, row)], "created": None}
 
 
 def delete_library(
-    db: Session, record_id: int, *, revisions: dict[int, str], library_revisions: dict[int, str],
-    record_ids: list[int], handoff_id: int | None,
+    db: Session, record_id: int, *, revision: str, library_revisions: dict[int, str], library_id: int,
 ) -> dict:
-    """删除一条文库构建数据。产生数据保留；没有其他记录时只清掉建库字段。"""
-    rows, details = _locked_group(db, record_id, revisions, library_revisions)
-    selected = set(record_ids)
-    if len(selected) != len(record_ids) or not selected.issubset(revisions):
-        raise ValueError("文库构建数据范围不正确")
-    detail = next((item for item in details if item.id == handoff_id), None) if handoff_id else None
-    if handoff_id and detail is None:
-        raise ValueError("文库构建数据范围不正确")
-    if not selected and detail is None:
+    """删除一条文库构建数据。其下产生数据保留，并挂回当前来源。"""
+    _source, libraries, experiments = _locked_source(db, record_id, revision, library_revisions)
+    library = next((item for item in libraries if item.id == library_id), None)
+    if library is None:
         raise ValueError("请选择要删除的文库构建数据")
-    if detail is not None:
-        db.delete(detail)
-        db.flush()
-    keep_ids = {row.id for row in rows if row.id not in selected}
-    removed_ids = []
-    cleared = []
-    for row in rows:
-        if row.id not in selected:
-            continue
-        if _has_experiment(row) or not keep_ids:
-            cleared.append(row)
-            keep_ids.add(row.id)
-        else:
-            removed_ids.append(row.id)
-    if not keep_ids:
-        raise ValueError("不能删除来源下的最后一条记录")
-    updated = []
-    for row in cleared:
-        row.library_code = None
-        row.effective_library_size = None
-        row.library_completed_at = None
-        updated.append(_record(row))
-    for row in rows:
-        if row.id in removed_ids:
-            db.delete(row)
+    for row in experiments:
+        if row.library_id == library.id:
+            row.library_id = None
+    db.delete(library)
     db.commit()
-    return {"removed_ids": removed_ids, "updated": updated, "handoff_id": handoff_id}
+    return {"removed_ids": [library_id], "updated": [_joined(db, row) for row in experiments if row.library_id is None]}
 
 
 def delete_record(
     db: Session, record_id: int, *, mode: str, selected_ids: list[int],
-    revisions: dict[int, str], library_revisions: dict[int, str],
+    revision: str, library_revisions: dict[int, str], experiment_revisions: dict[int, str],
 ) -> dict:
-    """锁定并核对完整来源。勾选只移除产生数据，整组删除同时移除本模块的建库快照。"""
+    """删除产生数据或整组来源。整组删除同时移除该来源下的文库。"""
+    source, libraries, experiments = _locked_source(db, record_id, revision, library_revisions)
+    current = {row.id: _joined(db, row)["revision"] for row in experiments}
+    if current != experiment_revisions:
+        raise ConflictError(CONFLICT_MESSAGE)
     selected = set(selected_ids)
     if mode == "selected":
-        if not selected or len(selected) != len(selected_ids) or not selected.issubset(revisions):
+        if not selected or len(selected) != len(selected_ids) or not selected.issubset(current):
             raise ValueError("请勾选当前来源下的噬菌体产生数据")
     elif mode != "all" or selected:
         raise ValueError("删除范围不正确")
-    source = db.get(DiscoveryPhage, record_id)
-    if source is None:
-        raise NotFoundError("噬菌体记录不存在")
-
-    # 与主表六项分组完全一致；MySQL 文本比较可能忽略大小写，锁定后再精确比对。
-    def group_key(row: DiscoveryPhage) -> tuple:
-        return tuple(getattr(row, key) or "" for key in SOURCE_FIELDS)
-
-    key = group_key(source)
-    query = select(DiscoveryPhage)
-    if source.project_code:
-        target = DiscoveryPhage.target_name
-        query = query.where(
-            DiscoveryPhage.project_code == source.project_code,
-            target == source.target_name if source.target_name else (target.is_(None) | (target == "")),
-        )
     else:
-        query = query.where(DiscoveryPhage.id == record_id)
-    locked = db.scalars(query.order_by(DiscoveryPhage.id).with_for_update().execution_options(populate_existing=True))
-    rows = [row for row in locked if group_key(row) == key]
-    _resolve_legacy_status(db, rows)
-    if record_id not in revisions or {row.id: _record(row)["revision"] for row in rows} != revisions:
-        raise ConflictError(CONFLICT_MESSAGE)
-    details = db.scalars(select(DiscoveryPhageLibrary).where(
-        DiscoveryPhageLibrary.phage_id.in_(revisions.keys()),
-    ).order_by(DiscoveryPhageLibrary.id).with_for_update().execution_options(populate_existing=True)).all()
-    if {detail.id: _library_revision(detail) for detail in details} != library_revisions:
-        raise ConflictError("文库构建数据已变化，请刷新后重试")
-
-    keep = set()
-    if mode == "all":
-        selected = set(revisions)
-        for detail in details:
-            db.delete(detail)
-        db.flush()
-    else:
-        # 来源、手工建库信息和实验共用行。保留工单关联、快照挂载点和每个建库编号的最后一行。
-        anchors = {detail.phage_id for detail in details}
-        for row in rows:
-            if row.id in selected and not any(getattr(row, field) for field in EXPERIMENT_FIELDS):
-                raise ValueError("不能勾选没有产生数据的记录")
-            if (row.id not in selected or row.id in anchors or row.source_library_order_id
-                    or row.effective_library_size or row.library_completed_at):
-                keep.add(row.id)
-        codes = {(row.library_code or "").strip() for row in rows if row.id in keep}
-        for row in rows:
-            code = (row.library_code or "").strip()
-            if code and code not in codes:
-                keep.add(row.id)
-                codes.add(code)
-        if not keep:
-            keep.add(record_id)
-
+        selected = set(current)
     paths = []
     removed_ids = []
-    updated = []
-    for row in rows:
+    for row in experiments:
         if row.id not in selected:
             continue
         for field in EXTENSIONS:
             files = getattr(row, field)
             if isinstance(files, list):
                 paths.extend(contained_path(_root(), item["key"]) for item in files)
-        if row.id in keep:
-            for field in EXPERIMENT_FIELDS:
-                setattr(row, field, None)
-            updated.append(_record(row))
-        else:
-            removed_ids.append(row.id)
-            db.delete(row)
+        removed_ids.append(row.id)
+        db.delete(row)
+    if mode == "all":
+        for library in libraries:
+            db.delete(library)
+        db.delete(source)
     db.commit()
     for path in paths:
         try:
             path.unlink(missing_ok=True)
         except OSError:
             logging.getLogger(__name__).warning("清理噬菌体附件失败，记录 %s", record_id, exc_info=True)
-    return {"removed_ids": removed_ids, "updated": updated}
+    return {"removed_ids": removed_ids, "updated": []}
 
 
 def _normalize_project_status(row: DiscoveryPhage) -> None:
@@ -722,7 +716,7 @@ def _save(
             setattr(row, field, entries)
         db.add(row)
         db.flush()
-        result = _record(row)
+        result = _joined(db, row)
         db.commit()
     except Exception:
         db.rollback()

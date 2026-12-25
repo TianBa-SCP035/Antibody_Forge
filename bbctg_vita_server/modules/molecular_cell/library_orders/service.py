@@ -29,7 +29,9 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 from integrations import drm_service
-from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryPhage, DiscoveryPhageLibrary, DiscoveryWorkbench
+from models.discovery import (
+    DiscoveryCellBank, DiscoveryNgsRun, DiscoveryPhage, DiscoveryPhageLibrary, DiscoveryPhageSource, DiscoveryWorkbench,
+)
 from models.molecular_cell import (
     LIBRARY_PRIMER_REFERENCE_FIELDS,
     MolecularCellCheckoutItem,
@@ -2831,29 +2833,38 @@ def handoff_to_phage(
     detail = db.scalar(select(DiscoveryPhageLibrary).where(
         DiscoveryPhageLibrary.source_library_order_id == order.library_order_id,
     ).with_for_update())
-    candidates = db.scalars(select(DiscoveryPhage).where(
-        DiscoveryPhage.project_code == project, DiscoveryPhage.target_name == target,
-    ).order_by(DiscoveryPhage.id).with_for_update()).all()
+    candidates = db.scalars(select(DiscoveryPhageSource).where(
+        DiscoveryPhageSource.project_code == project, DiscoveryPhageSource.target_name == target,
+    ).order_by(DiscoveryPhageSource.id).with_for_update()).all()
     # MySQL 默认排序规则可能忽略大小写，不能把相似项目交给另一行。
     matches = [row for row in candidates if row.project_code == project and row.target_name == target]
     if not matches:
         raise ValueError("未找到项目编号和靶点均匹配的噬菌体来源，未交接")
     linked = next((row for row in matches if row.source_library_order_id == order.library_order_id), None)
-    if detail and detail.phage_id:
-        linked = next((row for row in matches if row.id == detail.phage_id), None)
+    if detail:
+        linked = next((row for row in matches if row.id == detail.source_id), None)
         if not linked:
             raise ValueError("原交接来源的项目编号或靶点已变化，请核对")
     if not linked and len({(r.target_type or "", r.pm or "", r.mouse_strain or "", r.harvest_date or "") for r in matches}) > 1:
         raise ValueError("项目编号和靶点对应多条不同的噬菌体来源，无法唯一匹配")
 
+    source = linked or matches[0]
     created = detail is None
     if detail is None:
-        detail = DiscoveryPhageLibrary(source_library_order_id=order.library_order_id)
-        db.add(detail)
-    detail.phage_id = (linked or matches[0]).id
+        code = (order.library_code or "").strip() or None
+        if code:
+            detail = db.scalar(select(DiscoveryPhageLibrary).where(
+                DiscoveryPhageLibrary.source_id == source.id,
+                DiscoveryPhageLibrary.library_code == code,
+            ).with_for_update())
+        if detail is None:
+            detail = DiscoveryPhageLibrary(source_id=source.id, library_code=code)
+            db.add(detail)
+    detail.source_id = source.id
+    detail.source_library_order_id = order.library_order_id
     detail.library_code = order.library_code
     detail.effective_library_size = order.effective_library_size
-    detail.library_completed_at = order.finished_at.isoformat() if order.finished_at else None
+    detail.library_completed_at = order.finished_at
     detail.handed_by = actor
     detail.handed_at = now_local()
     db.commit()
@@ -2861,7 +2872,7 @@ def handoff_to_phage(
 
 
 def handoff_from_phage(
-    db: Session, source: DiscoveryPhage, created_by: str, scope: TypeScope,
+    db: Session, source: DiscoveryPhageSource, experiment: DiscoveryPhage | None, created_by: str, scope: TypeScope,
 ) -> tuple[MolecularLibraryOrder, bool]:
     """只按关联工单号补空项。手工记录首次交接单独建单，由调用方统一提交。"""
     _require_editable(BUILD_PHAGE_DISPLAY, scope)
@@ -2895,15 +2906,16 @@ def handoff_from_phage(
         "pm": source.pm,
         "mouse_strain": source.mouse_strain,
         "instrument_on": source.harvest_date,
-        "project_goal": source.objective,
+        "project_goal": experiment.objective if experiment is not None else None,
     }
     for key, value in values.items():
         if _text_filled(value) and not _text_filled(getattr(order, key)):
             setattr(order, key, clean_field(FIELDS[key], value, keep_breaks=key in BREAK_FIELDS))
-    if source.experiment_type and not _text_filled(order.source_experiment_type):
-        if source.experiment_type not in PHAGE_EXPERIMENT_TYPES:
+    experiment_type = experiment.experiment_type if experiment is not None else None
+    if experiment_type and not _text_filled(order.source_experiment_type):
+        if experiment_type not in PHAGE_EXPERIMENT_TYPES:
             raise ValueError(f"文库构建的实验类型仅支持{'、'.join(PHAGE_EXPERIMENT_TYPES)}，请修改后再交接")
-        order.source_experiment_type = source.experiment_type
+        order.source_experiment_type = experiment_type
     if source.target_type and not _text_filled(order.target_forms):
         order.target_forms = (source.target_type if source.target_type in TARGET_FORM_OPTIONS
                               else _PHAGE_TARGET_FORM_BY_LABEL.get(source.target_type))

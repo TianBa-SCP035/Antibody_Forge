@@ -107,35 +107,93 @@ class DiscoveryWorkbench(Base):
         }
 
 
-class DiscoveryPhage(Base):
-    __tablename__ = "discovery_phage"
-    __log_label__ = "噬菌体记录"
-    __audit_label__ = ("project_code", "phage_code")
+class DiscoveryPhageSource(Base):
+    __tablename__ = "discovery_phage_source"
+    __log_label__ = "噬菌体来源"
+    __audit_label__ = ("project_code", "target_name")
     __table_args__ = (
         UniqueConstraint("source_library_order_id", name="uk_discovery_phage_source_library_order"),
-        Index("idx_discovery_phage_target", "target_name"),
-        Index("idx_discovery_phage_strain", "mouse_strain"),
-        Index("idx_discovery_phage_status", "project_status"),
-        {"comment": "抗体发现噬菌体记录"},
+        Index("idx_discovery_phage_source_target", "target_name"),
+        Index("idx_discovery_phage_source_strain", "mouse_strain"),
+        {"comment": "抗体发现噬菌体来源"},
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     source_library_order_id: Mapped[str | None] = mapped_column(String(32), comment="来源文库工单号")
     display_handoff_status: Mapped[str | None] = mapped_column(String(16), comment="展示交接状态")
     project_code: Mapped[str] = mapped_column(String(64), nullable=False, comment="项目编号")
-    phage_code: Mapped[str | None] = mapped_column(String(128), comment="噬菌体实验号")
-    experiment_type: Mapped[str | None] = mapped_column(String(255), comment="实验类型")
-    objective: Mapped[str | None] = mapped_column(String(1000), comment="目标")
     target_name: Mapped[str | None] = mapped_column(String(255), comment="靶点")
     target_type: Mapped[str | None] = mapped_column(String(128), comment="靶点类型")
-    project_level: Mapped[str | None] = mapped_column(String(128), comment="项目等级")
     pm: Mapped[str | None] = mapped_column(String(128), comment="PM")
     mouse_strain: Mapped[str | None] = mapped_column(String(255), comment="小鼠品系")
     harvest_date: Mapped[str | None] = mapped_column(DateString, comment="剖鼠日期")
-    owner: Mapped[str | None] = mapped_column(String(128), comment="负责人")
+    created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="创建时间")
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), onupdate=func.current_timestamp(), comment="更新时间"
+    )
+
+
+@event.listens_for(DiscoveryPhageSource, "init")
+def _default_phage_handoff_status(_target, _args, kwargs) -> None:
+    """列上没有库默认值。新建没写状态时仍是待交接；从库里读出的空值保持空。"""
+    kwargs.setdefault("display_handoff_status", "pending")
+
+
+class DiscoveryPhageLibrary(Base):
+    __tablename__ = "discovery_phage_library"
+    __log_label__ = "噬菌体文库构建数据"
+    __audit_label__ = ("source_library_order_id", "library_code")
+    __table_args__ = (
+        UniqueConstraint("source_library_order_id", name="uk_phage_library_order"),
+        UniqueConstraint("source_id", "library_code", name="uk_phage_library_source_code"),
+        Index("idx_phage_library_source", "source_id"),
+        {"comment": "抗体发现噬菌体文库构建数据"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    source_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("discovery_phage_source.id", name="fk_phage_library_source", ondelete="CASCADE"),
+        nullable=False, comment="噬菌体来源ID",
+    )
+    source_library_order_id: Mapped[str | None] = mapped_column(String(32), comment="来源文库工单号")
     library_code: Mapped[str | None] = mapped_column(String(64), comment="建库编号")
     effective_library_size: Mapped[str | None] = mapped_column(String(64), comment="有效库容")
     library_completed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="建库完成时间")
+    handed_by: Mapped[str | None] = mapped_column(String(64), comment="交接人")
+    handed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="交接时间")
+    created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="创建时间")
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), onupdate=func.current_timestamp(), comment="更新时间"
+    )
+
+
+class DiscoveryPhage(Base):
+    __tablename__ = "discovery_phage"
+    __log_label__ = "噬菌体产生数据"
+    __audit_label__ = ("phage_code",)
+    __table_args__ = (
+        Index("idx_discovery_phage_source", "source_id"),
+        Index("idx_discovery_phage_library", "library_id"),
+        Index("idx_discovery_phage_status", "project_status"),
+        {"comment": "抗体发现噬菌体产生数据"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    source_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("discovery_phage_source.id", name="fk_discovery_phage_source", ondelete="CASCADE"),
+        nullable=False, comment="噬菌体来源ID",
+    )
+    library_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("discovery_phage_library.id", name="fk_discovery_phage_library", ondelete="SET NULL"),
+        comment="噬菌体文库构建数据ID",
+    )
+    phage_code: Mapped[str | None] = mapped_column(String(128), comment="噬菌体实验号")
+    experiment_type: Mapped[str | None] = mapped_column(String(255), comment="实验类型")
+    objective: Mapped[str | None] = mapped_column(String(1000), comment="目标")
+    project_level: Mapped[str | None] = mapped_column(String(128), comment="项目等级")
+    owner: Mapped[str | None] = mapped_column(String(128), comment="负责人")
     panning_time: Mapped[datetime | None] = mapped_column(DateTime, comment="淘洗时间")
     panning_antigen: Mapped[str | None] = mapped_column(String(1000), comment="淘洗抗原")
     panning_io: Mapped[str | None] = mapped_column(String(1000), comment="淘洗投入产出")
@@ -156,35 +214,6 @@ class DiscoveryPhage(Base):
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), onupdate=func.current_timestamp(), comment="更新时间"
     )
-
-
-@event.listens_for(DiscoveryPhage, "init")
-def _default_phage_handoff_status(_target, _args, kwargs) -> None:
-    """列上没有库默认值。新建没写状态时仍是待交接；从库里读出的空值保持空。"""
-    kwargs.setdefault("display_handoff_status", "pending")
-
-
-class DiscoveryPhageLibrary(Base):
-    __tablename__ = "discovery_phage_library"
-    __log_label__ = "噬菌体文库构建数据"
-    __audit_label__ = ("source_library_order_id", "library_code")
-    __table_args__ = (
-        UniqueConstraint("source_library_order_id", name="uk_phage_library_order"),
-        Index("idx_phage_library_record", "phage_id"),
-        {"comment": "噬菌体展示交接的文库构建明细"},
-    )
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
-    phage_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("discovery_phage.id", name="fk_phage_library_record", ondelete="SET NULL"),
-        comment="噬菌体来源记录ID",
-    )
-    source_library_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="来源文库工单号")
-    library_code: Mapped[str | None] = mapped_column(String(64), comment="建库编号")
-    effective_library_size: Mapped[str | None] = mapped_column(String(64), comment="有效库容")
-    library_completed_at: Mapped[str | None] = mapped_column(DateString, comment="建库完成时间")
-    handed_by: Mapped[str] = mapped_column(String(64), nullable=False, comment="交接人")
-    handed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, comment="交接时间")
 
 
 class DiscoverySynthesisOrder(Base):

@@ -259,7 +259,7 @@ class PhageTests(DbTestCase):
         self.permissions.append("discovery.phage.handoff")
         order = MolecularLibraryOrder(library_order_id="O1", source_discovery_id="D1", build_type="phage_display",
                                       pm="原PM", status="进行中", source_project_code="P1", library_code="S101")
-        row = self.seed(project_code="P1", source_library_order_id="O1", pm="其他PM", objective="补齐目标")
+        self.seed(project_code="P1", source_library_order_id="O1", pm="其他PM", objective="补齐目标")
         self.db.add(order)
         self.db.commit()
         item, = self.client.get(f"{BASE}/list").json()["data"]["items"]
@@ -382,7 +382,7 @@ class PhageTests(DbTestCase):
 
     def test_library_handoff_requires_exact_unique_source_or_matching_link(self):
         self.permissions.append("molecular.library.manage")
-        first = self.seed(project_code="P1", target_name="甲", mouse_strain="A")
+        self.seed(project_code="P1", target_name="甲", mouse_strain="A")
         second = self.seed(project_code="P1", target_name="甲", mouse_strain="B")
         order = MolecularLibraryOrder(library_order_id="O1", build_type="phage_display", library_code="L1")
         self.db.add(order)

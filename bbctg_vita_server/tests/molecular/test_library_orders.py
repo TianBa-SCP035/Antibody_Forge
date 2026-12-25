@@ -28,7 +28,6 @@ from models.molecular_cell import (
 )
 from modules.discovery.workbench import service as discovery_service
 from modules.discovery.ngs import service as ngs_service
-from modules.discovery.phage import service as phage_service
 from modules.molecular_cell.library_orders import inbound
 from modules.molecular_cell.library_orders import routes as order_routes
 from modules.molecular_cell.library_orders import service

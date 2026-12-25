@@ -301,21 +301,21 @@ article {
   border-radius: var(--el-border-radius-base);
   background: color-mix(in srgb, #06b6d4 20%, var(--el-bg-color));
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #fff 50%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--el-bg-color) 50%, transparent),
     0 4px 10px -6px color-mix(in srgb, #06b6d4 48%, transparent);
 }
 .phage-field-group.is-ngs {
   border-color: color-mix(in srgb, #f59e0b 48%, transparent);
   background: color-mix(in srgb, #f59e0b 22%, var(--el-bg-color));
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #fff 50%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--el-bg-color) 50%, transparent),
     0 4px 10px -6px color-mix(in srgb, #f59e0b 50%, transparent);
 }
 .phage-field-group.is-submit {
   border-color: color-mix(in srgb, #00c896 48%, transparent);
   background: color-mix(in srgb, #00c896 22%, var(--el-bg-color));
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #fff 50%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--el-bg-color) 50%, transparent),
     0 4px 10px -6px color-mix(in srgb, #00c896 50%, transparent);
 }
 .phage-field-group + .phage-field-group { margin-top: 10px; }

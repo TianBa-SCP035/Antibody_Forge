@@ -29,3 +29,29 @@ test('板号重复弹框，不走自动消失的提示', async () => {
   notifyApiError(httpError(422, { code: 1, message, errorCode: 'plate_duplicate' }))
   assert.deepEqual(globalThis.crudCalls, [['alert', '板号重复', message]])
 })
+
+test('噬菌体实验号重复弹框，不走自动消失的提示', async () => {
+  globalThis.crudCalls = []
+  const { notifyApiError, toastApiError } = await import('./errors.ts')
+  const message = '噬菌体实验号 EXP-1 已在其他主表使用，不能重复'
+  notifyApiError(httpError(422, { code: 1, message, errorCode: 'phage_code_duplicate' }))
+  toastApiError(httpError(422, { code: 1, message, errorCode: 'phage_code_duplicate' }))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(globalThis.crudCalls, [
+    ['alert', '噬菌体实验号重复', message],
+    ['alert', '噬菌体实验号重复', message],
+  ])
+})
+
+test('同一主表噬菌体实验号不一致弹框，不走自动消失的提示', async () => {
+  globalThis.crudCalls = []
+  const { notifyApiError, toastApiError } = await import('./errors.ts')
+  const message = '同一主表下的噬菌体实验号必须一致'
+  notifyApiError(httpError(422, { code: 1, message, errorCode: 'phage_code_mismatch' }))
+  toastApiError(httpError(422, { code: 1, message, errorCode: 'phage_code_mismatch' }))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(globalThis.crudCalls, [
+    ['alert', '噬菌体实验号不一致', message],
+    ['alert', '噬菌体实验号不一致', message],
+  ])
+})

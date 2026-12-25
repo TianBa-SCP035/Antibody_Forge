@@ -12,9 +12,9 @@ import { detectionListSections } from '../../MolecularCell/detection/detectionCo
 import { BUILD_PHAGE_NGS, orderEditorSections } from '../../MolecularCell/library/libraryColumns.js'
 import { EDITOR_SECTIONS } from '../workbench/discoveryColumns.js'
 import {
-  experimentColumns, experimentEditGroups, experimentViewColumns, experimentViewGroups, hasExperiment, libraryColumns, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
+  experimentColumns, experimentEditGroups, experimentViewColumns, experimentViewGroups, hasExperiment, libraryColumns, listColumns, phageCodeAlertTitle, phageCodeConflict, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
   phageDraft, phageFileDraft, phageGroups, phageHeaderColumns, phagePayload, phageRow, phageRows,
-  removedFileIndices, sourceColumns, splitProjectStatus,
+  phageStatusStats, phageStatusView, removedFileIndices, sourceColumns, splitProjectStatus,
 } from './phageColumns.ts'
 
 function asTables(rows, extras = [], handoffs = {}) {
@@ -110,6 +110,7 @@ test('噬菌体表单保留产生数据字段，列表按来源、建库、实�
     'NGS样品浓度（ng/ul）', '交接日期', '项目运行状态',
   ])
   assert.deepEqual(sourceColumns.map(c => c.label), ['来源', '靶点', '靶点类型', 'PM', '小鼠品系', '剖鼠日期'])
+  assert.deepEqual(listColumns.map(c => c.label), ['噬菌体实验号', '靶点', '靶点类型', 'PM', '小鼠品系', '剖鼠日期'])
   assert.deepEqual(libraryColumns.map(c => c.label), ['建库编号', '有效库容', '建库完成时间'])
   assert.deepEqual(experimentColumns.map(c => c.label), [
     '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
@@ -131,6 +132,8 @@ test('表头只展示列名，文件格式提示保留在上传表单', () => {
 
 test('详情按基本、小鼠、建库、淘洗分组，补充字段取当前噬菌体记录，不依赖工作台权限', () => {
   const [group] = grouped([{ id: 1, project_code: 'P1', library_code: 'L1', panning_antigen: '甲' }])
+  assert.equal(group.phage_code, '')
+  assert.equal(grouped([{ id: 2, project_code: 'P2', phage_code: 'EXP-2' }])[0].phage_code, 'EXP-2')
   const sections = phageDetailSections(EDITOR_SECTIONS, group)
   assert.equal(sections[0].fields.find(field => field.key === 'project_code').label, '来源')
   assert.equal(EDITOR_SECTIONS[0].fields.find(field => field.key === 'project_code').label, '项目编号')
@@ -183,14 +186,15 @@ function phagePage(api = {}) {
   const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
   const source = descriptor.template.content
   assert.deepEqual(compileTemplate({ filename, id: filename, source }).errors, [])
-  assert.match(source, /column\.field === 'project_code' && row\.project_code"[^>]*@click\.stop="toggleDetail\(row\)"/)
+  assert.match(source, /column\.field === 'phage_code' && row\.phage_code"[^>]*@click\.stop="toggleDetail\(row\.source\)"/)
+  assert.doesNotMatch(source, /v-for="column in sourceColumns"/)
   assert.match(source, /<WorkbenchDrawer\b[^>]*:row="detailRow"/)
   const { scriptAst } = compileScript(descriptor, { id: filename })
   const options = scriptAst.find(node => node.type === 'ExportDefaultDeclaration').declaration.properties
   const section = name => {
     const node = options.find(item => item.key.name === name).value
     return runInNewContext(`(${descriptor.script.content.slice(node.start, node.end)})`, {
-      phageRows, phageGroups, libraryColumns, phageColumnValues, phageDetailSections, EDITOR_SECTIONS, sourceColumns, ...api,
+      phageRows, phageGroups, phageStatusStats, phageStatusView, libraryColumns, phageColumnValues, phageDetailSections, EDITOR_SECTIONS, sourceColumns, ...api,
     })
   }
   return section
@@ -270,8 +274,9 @@ function editDialog(group, api = {}) {
   assert.match(heading, /噬菌体产生数据[\s\S]*j === section.rows.length - 1[\s\S]*:icon="Plus"[\s\S]*@click="addRow\(section\)"/)
   assert.match(source, /v-model:file-list="row.files\[column.field\]"/)
   const ctx = {
-    FormData, experimentColumns, experimentEditGroups, hasExperiment, sourceColumns, phageDraft, phageFileDraft, removedFileIndices,
+    FormData, experimentColumns, experimentEditGroups, hasExperiment, sourceColumns, phageCodeAlertTitle, phageCodeConflict, phageDraft, phageFileDraft, removedFileIndices,
     ref: value => ({ value }), nextTick: async () => {}, ElMessage: { success() {}, warning() {} },
+    ElMessageBox: { alert: async () => {} },
     props: { group, canCreate: true, upload: { extensions: { detection_qc: ['.pdf'] }, max_bytes: 100 } },
     ...api,
   }
@@ -290,8 +295,8 @@ test('编辑打开完整来源，追加行只属于所选文库，保存后条�
     ...page('methods'), canEdit: true, upload: {}, closeHeaderMenu() {}, buildQuery() { return this.listQuery },
     listQuery: { page: 1, limit: 20, field_filters: [{ field: 'project_status', values: ['进行中'] }] },
     ...asTables([
-      { id: 5, revision: 'v5', project_code: 'P1', target_name: '甲', library_code: 'L1', files: { detection_qc: ['a.pdf'] }, project_status: '进行中' },
-      { id: 4, revision: 'v4', project_code: 'P1', target_name: '甲', library_code: 'L2', files: {}, owner: '原值' },
+      { id: 5, revision: 'v5', project_code: 'P1', target_name: '甲', library_code: 'L1', phage_code: 'A2', files: { detection_qc: ['a.pdf'] }, project_status: '进行中' },
+      { id: 4, revision: 'v4', project_code: 'P1', target_name: '甲', library_code: 'L2', phage_code: 'A2', files: {}, owner: '原值' },
       { id: 3, project_code: 'P1', target_name: '乙', library_code: 'L3', files: {} },
     ]),
   }
@@ -346,7 +351,7 @@ test('编辑打开完整来源，追加行只属于所选文库，保存后条�
 })
 
 test('两条交接明细各有空表单，首次只占用一次空来源，失败重试不重复提交成功行', async () => {
-  const original = { id: 12, revision: 'v12', project_code: 'P', target_name: 'T', files: {} }
+  const original = { id: 12, revision: 'v12', project_code: 'P', target_name: 'T' }
   const [group] = grouped([original], [], { 12: [
     { id: 7, library_code: 'L1', effective_library_size: '只读', library_completed_at: '2026-12-21' },
     { id: 8, library_code: 'L2', effective_library_size: '', library_completed_at: '' },
@@ -367,13 +372,13 @@ test('两条交接明细各有空表单，首次只占用一次空来源，失�
   assert.equal(editor.sections.length, 2)
   const [first, second] = editor.sections
   first.rows[0].values.phage_code = 'A'
-  second.rows[0].values.phage_code = 'B'
+  second.rows[0].values.phage_code = 'A'
   await editor.addRow(first)
   await editor.submit()
   assert.equal(editor.visible.value, true)
   assert.equal(calls[0].has('record_id'), false)
   assert.deepEqual(JSON.parse(calls[0].get('payload')), { phage_code: 'A', source_id: '12', library_id: String(group.builds[0].id) })
-  assert.equal(second.rows[0].values.phage_code, 'B')
+  assert.equal(second.rows[0].values.phage_code, 'A')
   await editor.submit()
   assert.equal(editor.visible.value, false)
   assert.equal(calls.length, 3)
@@ -946,13 +951,13 @@ test('没有文库时也可以追加产生数据，新记录只带入来源', as
   assert.equal(group.builds.length, 0)
   editor.sections[0].rows[0].values.phage_code = 'A'
   await editor.addRow(editor.sections[0])
-  editor.sections[0].rows[1].values.phage_code = 'B'
+  editor.sections[0].rows[1].values.phage_code = 'A'
   await editor.submit()
   assert.equal(calls.length, 2)
   assert.equal(calls[0].get('record_id'), '1')
   assert.equal(calls[1].has('record_id'), false)
   assert.equal(JSON.parse(calls[1].get('payload')).source_id, '1')
-  assert.equal(JSON.parse(calls[1].get('payload')).phage_code, 'B')
+  assert.equal(JSON.parse(calls[1].get('payload')).phage_code, 'A')
   assert.equal('library_id' in JSON.parse(calls[1].get('payload')), false)
 })
 
@@ -1149,6 +1154,70 @@ test('靶点、品系和项目运行状态支持组合、清空和候选计数',
   assert.deepEqual(results(), ['P10', 'P2', 'P3'])
   assert.deepEqual(phageColumnValues(records, { field: 'project_status', value_keyword: '档' }).items,
     [{ value: '归档', count: 2 }])
+})
+
+test('主表按产生数据状态分成未开始、进行中和结题', () => {
+  const groups = grouped([
+    { id: 1, project_code: 'P1', library_code: 'L0' },
+    { id: 2, project_code: 'P2', phage_code: 'A', project_status: '未开始' },
+    { id: 3, project_code: 'P2', phage_code: 'A', project_status: '未开始' },
+    { id: 4, project_code: 'P3', phage_code: 'B', project_status: '进行中' },
+    { id: 5, project_code: 'P4', phage_code: 'C', project_status: '未开始' },
+    { id: 6, project_code: 'P4', phage_code: 'C', project_status: '进行中' },
+    { id: 7, project_code: 'P5', phage_code: 'D', project_status: '项目结题' },
+    { id: 8, project_code: 'P6', phage_code: 'E', project_status: '项目结题-送测NGS' },
+    { id: 9, project_code: 'P7', phage_code: 'F', project_status: '项目结题-送测单克隆' },
+    { id: 10, project_code: 'P8', phage_code: 'G', project_status: '已完成' },
+    { id: 11, project_code: 'P9', phage_code: 'H', project_status: '项目结题' },
+    { id: 12, project_code: 'P9', phage_code: 'H', project_status: '进行中' },
+    { id: 13, project_code: 'P10', phage_code: 'I', project_status: '项目结题-送测NGS' },
+    { id: 14, project_code: 'P10', phage_code: 'I', project_status: '项目结题' },
+  ])
+  assert.deepEqual(groups.map(group => phageStatusView(group)), [
+    'planned', 'planned', 'ongoing', 'ongoing', 'closed', 'closed', 'closed', 'ongoing', 'ongoing', 'closed',
+  ])
+  assert.deepEqual(phageStatusStats(groups), { all: 10, planned: 2, ongoing: 4, closed: 4 })
+  const page = phagePage()
+  const vm = {
+    ...headerMenu.data(),
+    ...headerMenu.methods,
+    ...page('methods'), closeHeaderMenu() {},
+    headerMenuColumns: phageHeaderColumns,
+    listQuery: { page: 1, limit: 20, status_view: '', target_name: '', mouse_strain: '', project_status: '', sort_field: '', sort_dir: '' },
+    ...asTables([
+      { id: 1, project_code: 'P1' },
+      { id: 2, project_code: 'P2', phage_code: 'A', project_status: '未开始' },
+      { id: 3, project_code: 'P3', phage_code: 'B', project_status: '进行中' },
+      { id: 4, project_code: 'P4', phage_code: 'C', project_status: '项目结题' },
+    ]),
+  }
+  Object.defineProperty(vm, 'statusStats', { get: page('computed').statusStats })
+  vm.getList()
+  assert.equal(vm.total, 4)
+  assert.deepEqual(vm.statusStats, { all: 4, planned: 2, ongoing: 1, closed: 1 })
+  vm.selectStatusView('planned')
+  assert.deepEqual(vm.groups.map(group => group.source.project_code), ['P1', 'P2'])
+  vm.selectStatusView('closed')
+  assert.deepEqual(vm.groups.map(group => group.source.project_code), ['P4'])
+  vm.selectStatusView('ongoing')
+  assert.deepEqual(vm.groups.map(group => group.source.project_code), ['P3'])
+  assert.equal(vm.groups.some(group => !group.experiments.length), false)
+  vm.selectStatusView('')
+  assert.equal(vm.total, 4)
+})
+
+test('同一主表实验号必须一致，不同主表不能重复', () => {
+  const rows = [
+    { id: 1, source_id: 10, phage_code: 'EXP-1' },
+    { id: 2, source_id: 10, phage_code: 'EXP-1' },
+    { id: 3, source_id: 11, phage_code: 'EXP-2' },
+  ]
+  assert.equal(phageCodeConflict('EXP-1', rows, undefined, 10), '')
+  assert.equal(phageCodeConflict('EXP-9', rows, undefined, 10), '同一主表下的噬菌体实验号必须一致')
+  assert.equal(phageCodeConflict('EXP-2', rows, undefined, 10), '同一主表下的噬菌体实验号必须一致')
+  assert.equal(phageCodeConflict('EXP-2', rows, undefined, 12), '噬菌体实验号 EXP-2 已在其他主表使用，不能重复')
+  assert.equal(phageCodeConflict('EXP-1', rows, 1, 10), '')
+  assert.equal(phageCodeAlertTitle('同一主表下的噬菌体实验号必须一致'), '噬菌体实验号不一致')
 })
 
 test('本地表头排序不改变录入顺序，可筛选空白和排除指定值', () => {

@@ -61,6 +61,10 @@ export const libraryColumns = phageColumns.filter(({ field }) =>
   ['library_code', 'effective_library_size', 'library_completed_at'].includes(field));
 export const experimentColumns = phageColumns
   .filter(column => !sourceColumns.includes(column) && !libraryColumns.includes(column));
+export const listColumns = [
+  phageColumns.find(({ field }) => field === 'phage_code')!,
+  ...sourceColumns.filter(({ field }) => field !== 'project_code'),
+];
 
 const experimentViewFields = [
   'phage_code', 'experiment_type', 'objective', 'project_level', 'owner', 'panning_time',
@@ -164,6 +168,7 @@ export function phageGroups(
       builds,
       entries,
       experiments: entries.flatMap(entry => entry.records),
+      phage_code: records.map(row => String(row.phage_code ?? '').trim()).find(Boolean) ?? '',
       libraryRevisions: Object.fromEntries(builds.filter(build => build.id).map(build => [build.id, build.revision])),
       experimentRevisions: Object.fromEntries(records.map(row => [row.id, row.revision])),
     };
@@ -218,6 +223,31 @@ export function phageDetailSections(
 export function splitProjectStatus(value: unknown) {
   return String(value ?? '').split(/[,，、]/).map(item => item.trim()).filter(Boolean)
     .filter((item, index, list) => list.indexOf(item) === index);
+}
+
+function hasClosedProjectStatus(value: unknown) {
+  return splitProjectStatus(value).some(status => status.includes('项目结题'));
+}
+
+export function phageStatusView(group: { experiments?: { project_status?: unknown }[] }) {
+  const experiments = group.experiments ?? [];
+  if (!experiments.length) return 'planned';
+  if (experiments.every(row => hasClosedProjectStatus(row.project_status))) {
+    return 'closed';
+  }
+  if (experiments.every(row => {
+    const tokens = splitProjectStatus(row.project_status);
+    return tokens.length > 0 && tokens.every(token => token === '未开始');
+  })) {
+    return 'planned';
+  }
+  return 'ongoing';
+}
+
+export function phageStatusStats(groups: { experiments?: { project_status?: unknown }[] }[]) {
+  const stats = { all: groups.length, planned: 0, ongoing: 0, closed: 0 };
+  for (const group of groups) stats[phageStatusView(group)] += 1;
+  return stats;
 }
 
 export function phageDetailValue(data: Record<string, unknown>, key: string) {
@@ -307,6 +337,30 @@ function matches(text: string, filter: HeaderFilter, field?: string) {
     case 'between': return !!text && (!term || text >= term) && (!value2 || text <= value2);
     default: return true;
   }
+}
+
+export function phageCodeConflict(
+  code: string,
+  records: { id?: number; source_id?: unknown; phage_code?: unknown }[],
+  currentId?: number,
+  sourceId?: number,
+) {
+  const value = code.trim();
+  const source = Number(sourceId);
+  const sameSource = records.filter(row => Number(row.source_id) === source && row.id !== currentId);
+  if (sameSource.some(row => String(row.phage_code ?? '').trim() !== value)) {
+    return '同一主表下的噬菌体实验号必须一致';
+  }
+  if (value && records.some(row => (
+    Number(row.source_id) !== source && String(row.phage_code ?? '').trim() === value && row.id !== currentId
+  ))) {
+    return `噬菌体实验号 ${value} 已在其他主表使用，不能重复`;
+  }
+  return '';
+}
+
+export function phageCodeAlertTitle(message: string) {
+  return message.includes('必须一致') ? '噬菌体实验号不一致' : '噬菌体实验号重复';
 }
 
 export function phageRows(records: PhageDraft[], query: ListQuery, exceptField?: string) {

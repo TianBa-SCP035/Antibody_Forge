@@ -208,6 +208,13 @@ export function toastApiError(err: unknown, vbenFallbackMsg = '') {
       handledErrorObjects.add(err);
     }
     const extracted = extractApiError(err);
+    if ((extracted.errorCode === 'phage_code_duplicate' || extracted.errorCode === 'phage_code_mismatch') && extracted.backendMessage) {
+      void ElMessageBox.alert(extracted.backendMessage, extracted.errorCode === 'phage_code_mismatch' ? '噬菌体实验号不一致' : '噬菌体实验号重复', {
+        type: 'warning',
+        confirmButtonText: '知道了',
+      }).catch(() => {});
+      return;
+    }
     const { message } = resolveUserMessage(err, { fallback: vbenFallbackMsg });
     showDedupedToast('error', message, extracted);
   }, 0);
@@ -230,6 +237,13 @@ export function notifyApiError(
   const extracted = extractApiError(err);
   if (extracted.errorCode === 'plate_duplicate' && extracted.backendMessage) {
     void ElMessageBox.alert(extracted.backendMessage, '板号重复', {
+      type: 'warning',
+      confirmButtonText: '知道了',
+    }).catch(() => {});
+    return;
+  }
+  if ((extracted.errorCode === 'phage_code_duplicate' || extracted.errorCode === 'phage_code_mismatch') && extracted.backendMessage) {
+    void ElMessageBox.alert(extracted.backendMessage, extracted.errorCode === 'phage_code_mismatch' ? '噬菌体实验号不一致' : '噬菌体实验号重复', {
       type: 'warning',
       confirmButtonText: '知道了',
     }).catch(() => {});

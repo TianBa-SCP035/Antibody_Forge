@@ -25,9 +25,9 @@ import { hasAccessCode } from '#/utils/accessCode';
 
 import { EDITOR_SECTIONS } from '../workbench/discoveryColumns';
 import {
-  experimentColumns, experimentEditGroups, experimentViewGroups, hasExperiment, libraryColumns, phageColumns, phageColumnValues,
+  experimentColumns, experimentEditGroups, experimentViewGroups, hasExperiment, libraryColumns, listColumns, phageCodeAlertTitle, phageCodeConflict, phageColumns, phageColumnValues,
   phageDetailSections, phageDetailValue, phageDraft, phageFileDraft, phageGroups, phageHeaderColumns, phageRow, phageRows,
-  removedFileIndices, sourceColumns, splitProjectStatus,
+  phageStatusStats, phageStatusView, removedFileIndices, sourceColumns, splitProjectStatus,
 } from './phageColumns';
 import PhageCreateDialog from './PhageCreateDialog.vue';
 import PhageEditDialog from './PhageEditDialog.vue';
@@ -42,8 +42,14 @@ export default {
   mixins: [workbenchHeaderMenuMixin],
   setup() {
     return {
-      Edit, Plus, sourceColumns, libraryColumns, experimentColumns, experimentViewGroups,
+      Edit, Plus, listColumns, sourceColumns, libraryColumns, experimentColumns, experimentViewGroups,
       experimentEditGroups: experimentEditGroups(), phageDetailValue, splitProjectStatus,
+      statusViews: [
+        { key: '', label: '全部项目', hint: '全部主表', valueKey: 'all', tone: 'all' },
+        { key: 'planned', label: '未开始项目', hint: '没有产生数据，或均为未开始', valueKey: 'planned', tone: 'planned' },
+        { key: 'ongoing', label: '进行中项目', hint: '已有产生数据，且未结题', valueKey: 'ongoing', tone: 'ongoing' },
+        { key: 'closed', label: '结题项目', hint: '产生数据均带项目结题', valueKey: 'closed', tone: 'completed' },
+      ],
       userStore: useUserStore(),
       headerMenuColumns: phageHeaderColumns,
     };
@@ -77,7 +83,7 @@ export default {
       detailMessage: '',
       listQuery: {
         page: 1, limit: 20, sort_field: '', sort_dir: '',
-        target_name: '', mouse_strain: '', project_status: '',
+        target_name: '', mouse_strain: '', project_status: '', status_view: '',
       },
       total: 0,
     };
@@ -120,6 +126,9 @@ export default {
     },
     canHandoff() {
       return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_HANDOFF);
+    },
+    statusStats() {
+      return phageStatusStats(phageGroups(this.sources, this.libraries, this.records, this.orderViews));
     },
     quickFilters() {
       const { fields, loadValues, ...bindings } = this.quickFilterBind;
@@ -347,6 +356,30 @@ export default {
     originalRecord(id) {
       return this.records.find(row => row.id === id);
     },
+    phageCodeConflictMessage(draft) {
+      if (!draft) return '';
+      const code = String(draft.values.phage_code ?? '').trim();
+      const original = String(draft.record?.phage_code ?? '').trim();
+      if (draft.record && code === original) return '';
+      const sourceId = Number(draft.record?.source_id ?? this.experimentView?.source.id);
+      const rows = [
+        ...this.records,
+        ...this.experimentDrafts
+          .filter(item => item.key !== draft.key && (item.record || hasExperiment({ ...item.values, files: item.files })))
+          .map(item => ({
+            id: item.record?.id,
+            source_id: item.record?.source_id ?? sourceId,
+            phage_code: item.values?.phage_code,
+          })),
+      ];
+      return phageCodeConflict(code, rows, draft.record?.id, sourceId);
+    },
+    alertPhageCodeConflict(draft) {
+      const conflict = this.phageCodeConflictMessage(draft);
+      if (!conflict) return false;
+      void ElMessageBox.alert(conflict, phageCodeAlertTitle(conflict), { type: 'warning', confirmButtonText: '知道了' });
+      return true;
+    },
     experimentDraft(record) {
       return {
         key: ++this.experimentSequence,
@@ -442,6 +475,7 @@ export default {
         this.removeExperimentDraft(draft.key);
         return;
       }
+      if (this.alertPhageCodeConflict(draft)) return;
       this.experimentSaving = true;
       try {
         const saved = await (change.record ? updatePhageRecord(change.data) : createPhageRecord(change.data));
@@ -694,12 +728,16 @@ export default {
     resetFilters() {
       this.clearHeaderFilters();
       Object.assign(this.listQuery, {
-        target_name: '', mouse_strain: '', project_status: '', sort_field: '', sort_dir: '',
+        target_name: '', mouse_strain: '', project_status: '', status_view: '', sort_field: '', sort_dir: '',
       });
       this.search();
     },
     buildQuery() {
       return this.buildHeaderQuery();
+    },
+    selectStatusView(key) {
+      this.listQuery.status_view = key;
+      this.getList(1);
     },
     filteredGroups(query, exceptField) {
       const isLibrary = key => libraryColumns.some(column => column.field === key);
@@ -707,7 +745,10 @@ export default {
       const buildFilters = filters.filter(item => isLibrary(item.field));
       const recordFilters = filters.filter(item => !isLibrary(item.field));
       const sourceFilters = recordFilters.filter(item => sourceColumns.some(column => column.field === item.field));
-      const experimentFilters = recordFilters.filter(item => !sourceColumns.some(column => column.field === item.field));
+      const phageCodeFilters = recordFilters.filter(item => item.field === 'phage_code');
+      const experimentFilters = recordFilters.filter(item => (
+        !sourceColumns.some(column => column.field === item.field) && item.field !== 'phage_code'
+      ));
       const matchedSources = phageRows(this.sources, { ...query, field_filters: sourceFilters });
       const matches = phageRows(this.records, { ...query, field_filters: experimentFilters });
       let groups = phageGroups(matchedSources, this.libraries, this.records, this.orderViews)
@@ -717,18 +758,35 @@ export default {
         groups = phageGroups(matchedSources, this.libraries, this.records, this.orderViews)
           .filter(group => matchedKeys.has(group.key));
       }
-      if (!buildFilters.length && !isLibrary(query.sort_field)) return groups;
-      return groups.filter(group => {
-        const empty = !group.builds.length;
-        group.builds = phageRows(group.builds, { ...query, field_filters: buildFilters });
-        return group.builds.length || (empty && phageRows([{}], { field_filters: buildFilters }).length);
-      });
+      if (phageCodeFilters.length) {
+        groups = groups.filter(group => phageRows([group], { field_filters: phageCodeFilters }).length);
+      }
+      if (buildFilters.length || isLibrary(query.sort_field)) {
+        groups = groups.filter(group => {
+          const empty = !group.builds.length;
+          group.builds = phageRows(group.builds, { ...query, field_filters: buildFilters });
+          return group.builds.length || (empty && phageRows([{}], { field_filters: buildFilters }).length);
+        });
+      }
+      if (query.sort_field === 'phage_code' && !exceptField) {
+        groups = phageRows(groups, { sort_field: 'phage_code', sort_dir: query.sort_dir });
+      }
+      if (query.status_view) {
+        groups = groups.filter(group => {
+          if (query.status_view === 'ongoing' && !group.experiments.length) return false;
+          if (query.status_view === 'planned' && !group.experiments.length) return true;
+          return phageStatusView(group) === query.status_view;
+        });
+      }
+      return groups;
     },
     fetchHeaderValues(query) {
       const groups = this.filteredGroups(query, query.field);
       const builds = libraryColumns.some(column => column.field === query.field);
       const sourceField = sourceColumns.some(column => column.field === query.field);
-      const rows = groups.flatMap(group => builds ? group.builds : sourceField ? [group.source] : group.records);
+      const rows = groups.flatMap(group => (
+        builds ? group.builds : query.field === 'phage_code' ? [group] : sourceField ? [group.source] : group.records
+      ));
       return phageColumnValues(rows, { ...query, field_filters: [] });
     },
     getList(page = this.listQuery.page, limit = this.listQuery.limit) {
@@ -760,6 +818,24 @@ export default {
     </WorkbenchPageHeader>
 
     <template v-if="!experimentView">
+    <nav class="lifecycle-nav" aria-label="项目状态">
+      <button
+        v-for="item in statusViews"
+        :key="item.key || 'all'"
+        type="button"
+        class="lifecycle-item"
+        :class="[`stage-${item.tone}`, { 'is-active': listQuery.status_view === item.key }]"
+        :aria-pressed="listQuery.status_view === item.key"
+        :title="item.hint"
+        @click="selectStatusView(item.key)"
+      >
+        <span class="stage-copy">
+          <strong>{{ item.label }}</strong>
+          <small>{{ item.hint }}</small>
+        </span>
+        <span class="stage-count">{{ statusStats[item.valueKey] }}</span>
+      </button>
+    </nav>
     <WorkbenchKeywordFilter
       v-model="listQuery.target_name"
       class="phage-filters"
@@ -792,12 +868,12 @@ export default {
         @header-click="onTableHeaderClick"
       >
         <ElTableColumn
-          v-for="column in sourceColumns"
+          v-for="column in listColumns"
           :key="column.field"
           :column-key="column.field"
           :label="column.label"
           :min-width="column.width + 16"
-          :fixed="column.field === 'project_code'"
+          :fixed="column.field === 'phage_code'"
         >
           <template #header>
             <WorkbenchHeaderLabel
@@ -805,16 +881,17 @@ export default {
               v-bind="headerMenuStates[column.field]"
             />
           </template>
-          <template #default="{ row: { source: row } }">
+          <template #default="{ row }">
             <button
-              v-if="column.field === 'project_code' && row.project_code"
+              v-if="column.field === 'phage_code' && row.phage_code"
               type="button"
               class="list-code-text is-clickable"
               title="查看噬菌体详情"
-              :aria-expanded="detailId === row.id"
-              @click.stop="toggleDetail(row)"
-            >{{ row.project_code }}</button>
-            <template v-else>{{ row[column.field] || '—' }}</template>
+              :aria-expanded="detailId === row.source.id"
+              @click.stop="toggleDetail(row.source)"
+            >{{ row.phage_code }}</button>
+            <template v-else-if="column.field === 'phage_code'"></template>
+            <template v-else>{{ row.source[column.field] || '—' }}</template>
           </template>
         </ElTableColumn>
         <ElTableColumn
@@ -983,6 +1060,7 @@ export default {
                     :type="column.number ? 'number' : 'text'"
                     :maxlength="column.number ? undefined : (column.maxLength ?? 1000)"
                     :placeholder="`请输入${column.label}`"
+                    @blur="column.field === 'phage_code' && alertPhageCodeConflict(experimentDrafts.find(item => item.record?.id === row.id))"
                   />
                 </ElFormItem>
               </div>
@@ -1082,6 +1160,7 @@ export default {
                     :type="column.number ? 'number' : 'text'"
                     :maxlength="column.number ? undefined : (column.maxLength ?? 1000)"
                     :placeholder="`请输入${column.label}`"
+                    @blur="column.field === 'phage_code' && alertPhageCodeConflict(draft)"
                   />
                 </ElFormItem>
               </div>
@@ -1201,6 +1280,7 @@ export default {
       :group="editingGroup"
       :can-create="canCreate"
       :upload="upload"
+      :records="records"
       @saved="applyEdits"
       @closed="editingGroup = null"
     />
@@ -1214,6 +1294,171 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.lifecycle-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 12px;
+}
+.lifecycle-item {
+  --stage-color: #06b6d4;
+  --stage-glow: #22d3ee;
+  --stage-ink: #0e7490;
+  --phage-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 72px;
+  padding: 13px 16px 13px 18px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 12px;
+  background:
+    linear-gradient(
+      160deg,
+      color-mix(in srgb, var(--stage-glow) 22%, var(--el-bg-color)) 0%,
+      color-mix(in srgb, var(--stage-color) 14%, var(--el-bg-color)) 48%,
+      color-mix(in srgb, var(--stage-color) 8%, var(--el-bg-color)) 100%
+    );
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 86%),
+    inset 0 0 0 1px color-mix(in srgb, var(--stage-color) 42%, transparent),
+    0 8px 18px -8px color-mix(in srgb, var(--stage-glow) 48%, transparent),
+    0 2px 6px -2px rgb(15 23 42 / 12%);
+  color: var(--el-text-color-secondary);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    transform 160ms var(--phage-ease-out),
+    box-shadow 160ms var(--phage-ease-out),
+    background-color 160ms ease,
+    color 160ms ease;
+}
+.lifecycle-item::before {
+  content: "";
+  position: absolute;
+  inset: 0 14px auto;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--stage-glow) 82%, white),
+    transparent
+  );
+  pointer-events: none;
+}
+.lifecycle-item:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 82%),
+    inset 0 0 0 1px var(--stage-color),
+    0 0 0 3px color-mix(in srgb, var(--stage-glow) 28%, transparent),
+    0 10px 22px -12px color-mix(in srgb, var(--stage-glow) 50%, transparent);
+}
+.lifecycle-item:active {
+  transform: scale(0.98);
+}
+.lifecycle-item.is-active {
+  color: var(--el-text-color-primary);
+  background:
+    linear-gradient(
+      160deg,
+      color-mix(in srgb, var(--stage-glow) 32%, var(--el-bg-color)) 0%,
+      color-mix(in srgb, var(--stage-color) 22%, var(--el-bg-color)) 52%,
+      color-mix(in srgb, var(--stage-color) 12%, var(--el-bg-color)) 100%
+    );
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 90%),
+    inset 0 0 0 1px color-mix(in srgb, var(--stage-color) 72%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--stage-glow) 18%, transparent),
+    0 10px 22px -8px color-mix(in srgb, var(--stage-glow) 58%, transparent),
+    0 3px 8px -3px rgb(15 23 42 / 14%);
+}
+.lifecycle-item.is-active:focus-visible {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 84%),
+    inset 0 0 0 1px var(--stage-color),
+    0 0 0 3px color-mix(in srgb, var(--stage-glow) 28%, transparent),
+    0 12px 26px -12px color-mix(in srgb, var(--stage-glow) 62%, transparent),
+    0 3px 10px -4px rgb(15 23 42 / 16%);
+}
+.stage-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.stage-copy strong {
+  color: var(--stage-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+.lifecycle-item.is-active .stage-copy strong {
+  color: color-mix(in srgb, var(--stage-ink) 78%, var(--el-text-color-primary));
+  font-weight: 700;
+}
+.stage-copy small {
+  margin-top: 3px;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--stage-ink) 62%, var(--el-text-color-secondary));
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stage-count {
+  color: var(--stage-color);
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 720;
+  letter-spacing: -0.03em;
+  text-shadow: 0 0 14px color-mix(in srgb, var(--stage-glow) 38%, transparent);
+}
+.stage-all {
+  --stage-color: #06b6d4;
+  --stage-glow: #22d3ee;
+  --stage-ink: #0e7490;
+}
+.stage-planned {
+  --stage-color: #f59e0b;
+  --stage-glow: #fbbf24;
+  --stage-ink: #b45309;
+}
+.stage-ongoing {
+  --stage-color: #00c896;
+  --stage-glow: #2ee6b8;
+  --stage-ink: #047857;
+}
+.stage-completed {
+  --stage-color: #0284c7;
+  --stage-glow: #7dd3fc;
+  --stage-ink: #075985;
+}
+@media (hover: hover) and (pointer: fine) {
+  .lifecycle-item:not(.is-active):hover {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 90%),
+      inset 0 0 0 1px color-mix(in srgb, var(--stage-color) 58%, transparent),
+      0 10px 20px -8px color-mix(in srgb, var(--stage-glow) 56%, transparent),
+      0 3px 8px -3px rgb(15 23 42 / 14%);
+  }
+}
+@media (max-width: 1100px) {
+  .lifecycle-nav {
+    grid-template-columns: repeat(4, minmax(148px, 1fr));
+    overflow-x: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lifecycle-item {
+    transition: box-shadow 150ms ease, background-color 150ms ease, color 150ms ease;
+  }
+  .lifecycle-item:active {
+    transform: none;
+  }
+}
 .phage-filters,
 .phage-actions {
   --phage-ease-out: cubic-bezier(0.23, 1, 0.32, 1);

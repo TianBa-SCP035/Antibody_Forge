@@ -5,14 +5,14 @@ import type { phageGroups } from './phageColumns';
 
 import { nextTick, ref } from 'vue';
 import { Plus } from '@element-plus/icons-vue';
-import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElOption, ElSelect, ElUpload } from 'element-plus';
+import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElUpload } from 'element-plus';
 
 import { createPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
-import { experimentColumns, experimentEditGroups, hasExperiment, libraryColumns, phageDraft, phageFileDraft, removedFileIndices } from './phageColumns';
+import { experimentColumns, experimentEditGroups, hasExperiment, libraryColumns, phageCodeAlertTitle, phageCodeConflict, phageDraft, phageFileDraft, removedFileIndices } from './phageColumns';
 
 type Group = ReturnType<typeof phageGroups>[number];
 type Build = Group['builds'][number];
-const props = defineProps<{ group: Group; canCreate: boolean; upload: PhageUploadRules }>();
+const props = defineProps<{ group: Group; canCreate: boolean; upload: PhageUploadRules; records?: PhageRecord[] }>();
 const emit = defineEmits<{ closed: []; saved: [records: PhageRecord[]] }>();
 const visible = ref(true);
 function statusChoices(row: Row, options: string[]) {
@@ -96,6 +96,30 @@ function prepare(row: Row, build: Build | undefined) {
   return { row, data, record };
 }
 
+function phageCodeConflictMessage(row: Row) {
+  const code = String(row.values.phage_code ?? '').trim();
+  const original = String(row.record?.phage_code ?? '').trim();
+  if (row.record && code === original) return '';
+  const sourceId = props.group.source.id;
+  const drafts = sections.value.flatMap(section => section.rows)
+    .filter(item => item.record || hasExperiment({ ...item.values, files: item.files }));
+  const draftIds = new Set(drafts.map(item => item.record?.id).filter(Boolean));
+  const rows = [
+    ...(props.records ?? props.group.records).filter(item => !draftIds.has(item.id)),
+    ...drafts
+      .filter(item => item.key !== row.key)
+      .map(item => ({ id: item.record?.id, source_id: sourceId, phage_code: item.values.phage_code })),
+  ];
+  return phageCodeConflict(code, rows, row.record?.id, sourceId);
+}
+
+function alertPhageCodeConflict(row: Row) {
+  const conflict = phageCodeConflictMessage(row);
+  if (!conflict) return false;
+  void ElMessageBox.alert(conflict, phageCodeAlertTitle(conflict), { type: 'warning', confirmButtonText: '知道了' });
+  return true;
+}
+
 async function submit() {
   if (saving.value) return;
   saving.value = true;
@@ -112,6 +136,9 @@ async function submit() {
     } catch (error) {
       ElMessage.warning((error as Error).message);
       return;
+    }
+    for (const { row } of pending) {
+      if (alertPhageCodeConflict(row)) return;
     }
     for (const { row, data, record } of pending) {
       const result = await (record ? updatePhageRecord(data) : createPhageRecord(data));
@@ -242,6 +269,7 @@ async function submit() {
                     :type="column.number ? 'number' : 'text'"
                     :maxlength="column.number ? undefined : (column.maxLength ?? 1000)"
                     :placeholder="`请输入${column.label}`"
+                    @blur="column.field === 'phage_code' && alertPhageCodeConflict(row)"
                   />
                 </ElFormItem>
               </div>

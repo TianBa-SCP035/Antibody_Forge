@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
 from core.config import get_settings
-from core.errors import ConflictError, NotFoundError
+from core.errors import BusinessError, ConflictError, NotFoundError
 from models.discovery import DiscoveryPhage, DiscoveryPhageLibrary, DiscoveryPhageSource, DiscoveryWorkbench
 from models.molecular_cell import MolecularLibraryOrder
 from models.system import SysOperationLog, SysOperationLogItem
@@ -36,6 +36,8 @@ EXTENSIONS = {
     "sequencing_qc": (".spf", ".txt", ".clc") + FASTA + ARCHIVES,
 }
 RETIRED_FIELDS = ("ngs_round", "ngs_qc")
+PHAGE_CODE_DUPLICATE = "phage_code_duplicate"
+PHAGE_CODE_MISMATCH = "phage_code_mismatch"
 MAX_FILES = 20
 PROJECT_STATUSES = ("未开始", "进行中", "项目结题-送测单克隆", "项目结题-送测NGS", "项目结题")
 SOURCE_FIELDS = ("project_code", "target_name", "target_type", "pm", "mouse_strain", "harvest_date")
@@ -323,6 +325,29 @@ def _find_source(db: Session, values: dict) -> DiscoveryPhageSource | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def _phage_code_text(code: object) -> str:
+    return str(code or "").strip()
+
+
+def _ensure_phage_code_rules(
+    db: Session, code: object, source_id: int, exclude_id: int | None = None,
+) -> None:
+    text = _phage_code_text(code)
+    siblings = select(DiscoveryPhage.phage_code).where(DiscoveryPhage.source_id == source_id)
+    if exclude_id is not None:
+        siblings = siblings.where(DiscoveryPhage.id != exclude_id)
+    if any(_phage_code_text(item) != text for item in db.scalars(siblings)):
+        raise BusinessError("同一主表下的噬菌体实验号必须一致", error_code=PHAGE_CODE_MISMATCH)
+    if not text:
+        return
+    query = select(DiscoveryPhage.id).where(
+        DiscoveryPhage.source_id != source_id,
+        DiscoveryPhage.phage_code == text,
+    )
+    if db.scalar(query) is not None:
+        raise BusinessError(f"噬菌体实验号 {text} 已在其他主表使用，不能重复", error_code=PHAGE_CODE_DUPLICATE)
+
+
 def _library_code(value: object) -> str | None:
     text = str(value or "").strip()
     return text or None
@@ -388,6 +413,7 @@ def create_record(db: Session, payload: str, uploads: dict[str, list[UploadFile]
             result["library_id"] = library.id
         result["source_id"] = source.id
         return result
+    _ensure_phage_code_rules(db, values.get("phage_code"), source.id)
     row = DiscoveryPhage(
         source_id=source.id,
         library_id=library.id if library is not None else None,
@@ -532,6 +558,8 @@ def update_record(
             db.add(library)
             db.flush()
         row.library_id = library.id if library is not None else None
+    if "phage_code" in values and str(values.get("phage_code") or "").strip() != str(row.phage_code or "").strip():
+        _ensure_phage_code_rules(db, values.get("phage_code"), row.source_id, row.id)
     for key in EXPERIMENT_WRITE:
         if key in values:
             setattr(row, key, values[key])

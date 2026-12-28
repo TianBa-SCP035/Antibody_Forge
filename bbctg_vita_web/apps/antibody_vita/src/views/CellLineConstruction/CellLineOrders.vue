@@ -226,10 +226,9 @@ import {
   ORDER_DRAWER_SECTIONS,
   ORDER_HEADER_COLUMNS,
   ORDER_SELECT_OPTIONS,
-  PLASMID_STATUS_EMPTY_LABEL,
   orderExportRows,
   orderFields,
-  plasmidStatusStoredValue,
+  orderStatusStoredValue,
 } from './orderFields'
 
 function emptyQuery(limit = 20) {
@@ -339,8 +338,8 @@ export default {
       const query = this.buildHeaderQuery()
       if (!query.field_filters) return query
       query.field_filters = query.field_filters.map((item) => {
-        if (item.field !== 'plasmid_status' || !Array.isArray(item.values)) return item
-        return { ...item, values: item.values.map((value) => plasmidStatusStoredValue(value)) }
+        if (!ORDER_HEADER_COLUMNS[item.field]?.blankLabel || !Array.isArray(item.values)) return item
+        return { ...item, values: item.values.map(orderStatusStoredValue) }
       })
       return query
     },
@@ -351,10 +350,11 @@ export default {
       const options = ORDER_SELECT_OPTIONS[query.field]
       if (!options) return fetchCellLineOrderColumnValues(query)
       const keyword = String(query.value_keyword || '').trim()
-      const values = query.field === 'plasmid_status' ? [...options, ''] : options
+      const blankLabel = ORDER_HEADER_COLUMNS[query.field]?.blankLabel
+      const values = blankLabel ? [...options, ''] : options
       return Promise.resolve({
         items: values
-          .filter((value) => !keyword || (value || PLASMID_STATUS_EMPTY_LABEL).includes(keyword))
+          .filter((value) => !keyword || (value || blankLabel || '').includes(keyword))
           .map((value) => ({ value })),
       })
     },

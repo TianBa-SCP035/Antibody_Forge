@@ -20,10 +20,10 @@ import { createCellLineOrder, updateCellLineOrder } from '#/api/cellLineOrders';
 import { notifyApiError } from '#/api/errors';
 
 import {
+  ORDER_STATUS_EMPTY_LABEL,
   orderCreateFields,
   orderEditFields,
-  PLASMID_STATUS_EMPTY_LABEL,
-  plasmidStatusStoredValue,
+  orderStatusStoredValue,
 } from './orderFields';
 
 const visible = defineModel<boolean>({ required: true });
@@ -39,10 +39,10 @@ const fields = computed(() => (editing.value ? orderEditFields : orderCreateFiel
 function startForm() {
   if (props.order?.id) {
     draft.value = {
-      plasmid_status: props.order.plasmid_status || PLASMID_STATUS_EMPTY_LABEL,
+      plasmid_status: props.order.plasmid_status || ORDER_STATUS_EMPTY_LABEL,
       infection_date: props.order.infection_date || '',
       basal_cell: props.order.basal_cell || '',
-      experiment_status: props.order.experiment_status || '',
+      experiment_status: props.order.experiment_status || ORDER_STATUS_EMPTY_LABEL,
       remarks: props.order.remarks || '',
     };
   } else {
@@ -65,10 +65,10 @@ async function submit() {
     if (!valid) return;
     if (editing.value && props.order?.id) {
       await updateCellLineOrder(props.order.id, {
-        plasmid_status: plasmidStatusStoredValue(draft.value.plasmid_status) || null,
+        plasmid_status: orderStatusStoredValue(draft.value.plasmid_status) || null,
         infection_date: draft.value.infection_date || null,
         basal_cell: draft.value.basal_cell || null,
-        experiment_status: draft.value.experiment_status || null,
+        experiment_status: orderStatusStoredValue(draft.value.experiment_status) || null,
         remarks: draft.value.remarks || null,
       });
       ElMessage.success('已保存');

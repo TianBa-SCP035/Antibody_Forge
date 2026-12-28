@@ -10,30 +10,38 @@ import { renderToString } from 'vue/server-renderer'
 import { hasAccessCode } from '#/utils/accessCode'
 
 import {
+  EXPERIMENT_STATUS_SELECT_OPTIONS,
   nextOrderSort,
   ORDER_DRAWER_SECTIONS,
   ORDER_HEADER_COLUMNS,
   ORDER_SELECT_OPTIONS,
-  PLASMID_STATUS_EMPTY_LABEL,
+  ORDER_STATUS_EMPTY_LABEL,
   PLASMID_STATUS_SELECT_OPTIONS,
   orderCreateFields,
   orderEditFields,
   orderExportRows,
   orderFields,
-  plasmidStatusStoredValue,
+  orderStatusStoredValue,
 } from './orderFields.ts'
 
-test('下单页头对只读用户显示刷新，拥有页面和新增权限时才显示下单', async () => {
-  const load = path => parse(readFileSync(new URL(path, import.meta.url), 'utf8')).descriptor
-  const page = load('./CellLineOrders.vue')
-  const header = load('../../components/workbench/WorkbenchPageHeader.vue')
+const load = path => parse(readFileSync(new URL(path, import.meta.url), 'utf8')).descriptor
+
+function orderPageScript(page, overrides) {
   const imports = compileScript(page, { id: 'orders' }).scriptAst.filter(node => node.type === 'ImportDeclaration')
   const args = {
     ...Object.fromEntries(imports.flatMap(node => node.specifiers.map(({ local }) => [local.name, {}]))),
-    hasAccessCode, CELL_LINE_ORDER_PAGE: 'cell_line.page.order', CELL_LINE_ORDER_CREATE: 'cell_line.order.create', CELL_LINE_ORDER_DELETE: 'cell_line.order.delete', CELL_LINE_ORDER_EDIT: 'cell_line.order.edit',
+    ...overrides,
   }
   const script = page.script.content.slice(imports.at(-1).end).replace('export default', 'return')
-  const { computed } = compileFunction(script, Object.keys(args))(...Object.values(args))
+  return compileFunction(script, Object.keys(args))(...Object.values(args))
+}
+
+test('下单页头对只读用户显示刷新，拥有页面和新增权限时才显示下单', async () => {
+  const page = load('./CellLineOrders.vue')
+  const header = load('../../components/workbench/WorkbenchPageHeader.vue')
+  const { computed } = orderPageScript(page, {
+    hasAccessCode, CELL_LINE_ORDER_PAGE: 'cell_line.page.order', CELL_LINE_ORDER_CREATE: 'cell_line.order.create', CELL_LINE_ORDER_DELETE: 'cell_line.order.delete', CELL_LINE_ORDER_EDIT: 'cell_line.order.edit',
+  })
   const render = (accessCodes) => renderToString(createSSRApp({
     template: page.template.content.match(/<WorkbenchPageHeader\b[\s\S]*?<\/WorkbenchPageHeader>/)[0],
     components: {
@@ -121,16 +129,18 @@ test('表头筛选菜单覆盖除备注外的全部列，详情抽屉完整覆�
   assert.equal(ORDER_HEADER_COLUMNS.target.top.kind, 'contains')
   assert.equal(ORDER_HEADER_COLUMNS.ordered_by.top.viaHeader, true)
   assert.deepEqual(ORDER_SELECT_OPTIONS.plasmid_status, ['质粒大提中', '质粒大提完成'])
-  assert.deepEqual(PLASMID_STATUS_SELECT_OPTIONS, ['质粒大提中', '质粒大提完成', PLASMID_STATUS_EMPTY_LABEL])
-  assert.equal(plasmidStatusStoredValue(PLASMID_STATUS_EMPTY_LABEL), '')
-  assert.equal(plasmidStatusStoredValue(''), '')
+  assert.deepEqual(PLASMID_STATUS_SELECT_OPTIONS, ['质粒大提中', '质粒大提完成', ORDER_STATUS_EMPTY_LABEL])
+  assert.equal(orderStatusStoredValue(ORDER_STATUS_EMPTY_LABEL), '')
+  assert.equal(orderStatusStoredValue(''), '')
   assert.deepEqual(ORDER_SELECT_OPTIONS.basal_cell, ['CHO-S', 'CHO-K1', 'KOP293'])
   assert.deepEqual(orderEditFields.find((field) => field.key === 'basal_cell').options, ORDER_SELECT_OPTIONS.basal_cell)
   assert.deepEqual(ORDER_SELECT_OPTIONS.experiment_status, ['实验开始', '实验中止', '实验完成'])
   assert.deepEqual(ORDER_HEADER_COLUMNS.plasmid_status.top.options, PLASMID_STATUS_SELECT_OPTIONS)
   assert.equal(ORDER_HEADER_COLUMNS.plasmid_status.blankLabel, '——')
   assert.deepEqual(ORDER_HEADER_COLUMNS.basal_cell.top.options, ORDER_SELECT_OPTIONS.basal_cell)
-  assert.deepEqual(ORDER_HEADER_COLUMNS.experiment_status.top.options, ORDER_SELECT_OPTIONS.experiment_status)
+  assert.deepEqual(ORDER_HEADER_COLUMNS.experiment_status.top.options, ['实验开始', '实验中止', '实验完成', '——'])
+  assert.equal(ORDER_HEADER_COLUMNS.experiment_status.blankLabel, '——')
+  assert.deepEqual(orderEditFields.find(field => field.key === 'experiment_status').options, EXPERIMENT_STATUS_SELECT_OPTIONS)
   assert.equal(ORDER_HEADER_COLUMNS.category, undefined)
   assert.equal(ORDER_HEADER_COLUMNS.required_date, undefined)
   assert.equal(ORDER_HEADER_COLUMNS.infection_date.type, 'date')
@@ -152,14 +162,25 @@ test('下单只填到检测需求，编辑只补质粒状态及以后', () => {
   assert.match(dialog, /updateCellLineOrder/)
 })
 
-test('新增和查询的质粒状态空选项显示——，提交和筛选时还原成空值', () => {
+test('编辑和查询的状态空选项显示——，保存时清空，筛选时只查空值', async () => {
   const dialog = readFileSync(new URL('./CellLineOrderDialog.vue', import.meta.url), 'utf8')
-  const page = readFileSync(new URL('./CellLineOrders.vue', import.meta.url), 'utf8')
-  assert.equal(PLASMID_STATUS_EMPTY_LABEL, '——')
-  assert.doesNotMatch(PLASMID_STATUS_SELECT_OPTIONS.join(','), /空白/)
-  assert.match(dialog, /plasmidStatusStoredValue/)
-  assert.match(page, /plasmidStatusStoredValue/)
-  assert.match(page, /query.field === 'plasmid_status' \? \[\.\.\.options, ''\]/)
+  const { methods } = orderPageScript(load('./CellLineOrders.vue'), {
+    ORDER_HEADER_COLUMNS, ORDER_SELECT_OPTIONS, orderStatusStoredValue,
+  })
+  for (const field of ['plasmid_status', 'experiment_status']) {
+    assert.match(dialog, new RegExp(`${field}: props.order.${field} \\|\\| ORDER_STATUS_EMPTY_LABEL`))
+    assert.match(dialog, new RegExp(`${field}: orderStatusStoredValue\\(draft.value.${field}\\) \\|\\| null`))
+    const active = ORDER_SELECT_OPTIONS[field][0]
+    const query = methods.buildQuery.call({
+      buildHeaderQuery: () => ({ field_filters: [{ field, values: ['——', active] }] }),
+    })
+    assert.deepEqual(query.field_filters, [{ field, values: ['', active] }])
+    assert.deepEqual(
+      await methods.fetchHeaderValues({ field, value_keyword: '——' }),
+      { items: [{ value: '' }] },
+    )
+  }
+  assert.deepEqual(methods.buildQuery.call({ buildHeaderQuery: () => ({ page: 1 }) }), { page: 1 })
 })
 
 test('页面生成的导出文件走加密下载，不直接落盘', () => {

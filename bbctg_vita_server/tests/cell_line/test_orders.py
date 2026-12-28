@@ -202,6 +202,19 @@ class CellLineOrderTests(DbTestCase):
         self.assertEqual(values["items"], [{"value": "CHO-K1", "count": 2}])
         self.assertEqual(row.basal_cell, "SHO-K1")
 
+    def test_edit_clears_experiment_status_and_blank_filter_finds_it(self):
+        cleared, active = [self.client.post("/orders", json=self.required).json()["data"]["id"] for _ in range(2)]
+        for order_id in (cleared, active):
+            response = self.client.post(f"/orders/{order_id}/update", json={"experiment_status": "实验开始"})
+            self.assertEqual(response.status_code, 200)
+        response = self.client.post(f"/orders/{cleared}/update", json={"experiment_status": None})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["data"]["experiment_status"])
+        blank = self.client.post("/orders/list", json={
+            "field_filters": [{"field": "experiment_status", "values": [""]}],
+        }).json()["data"]
+        self.assertEqual([item["id"] for item in blank["items"]], [cleared])
+
     def test_delete_removes_one_order(self):
         created = self.client.post("/orders", json=self.required).json()["data"]
         missing = self.client.post("/orders/999999/delete")

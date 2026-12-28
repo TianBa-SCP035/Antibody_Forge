@@ -11,11 +11,12 @@ interface OrderField {
   options?: string[];
 }
 
+export const ORDER_STATUS_EMPTY_LABEL = '——';
 export const PLASMID_STATUS_OPTIONS = ['质粒大提中', '质粒大提完成'];
-export const PLASMID_STATUS_EMPTY_LABEL = '——';
-export const PLASMID_STATUS_SELECT_OPTIONS = [...PLASMID_STATUS_OPTIONS, PLASMID_STATUS_EMPTY_LABEL];
+export const PLASMID_STATUS_SELECT_OPTIONS = [...PLASMID_STATUS_OPTIONS, ORDER_STATUS_EMPTY_LABEL];
 export const BASAL_CELL_OPTIONS = ['CHO-S', 'CHO-K1', 'KOP293'];
 export const EXPERIMENT_STATUS_OPTIONS = ['实验开始', '实验中止', '实验完成'];
+export const EXPERIMENT_STATUS_SELECT_OPTIONS = [...EXPERIMENT_STATUS_OPTIONS, ORDER_STATUS_EMPTY_LABEL];
 
 export const ORDER_SELECT_OPTIONS: Record<string, string[]> = {
   plasmid_status: PLASMID_STATUS_OPTIONS,
@@ -23,9 +24,9 @@ export const ORDER_SELECT_OPTIONS: Record<string, string[]> = {
   experiment_status: EXPERIMENT_STATUS_OPTIONS,
 };
 
-export function plasmidStatusStoredValue(value: unknown) {
+export function orderStatusStoredValue(value: unknown) {
   const text = String(value ?? '').trim();
-  return !text || text === PLASMID_STATUS_EMPTY_LABEL ? '' : text;
+  return text === ORDER_STATUS_EMPTY_LABEL ? '' : text;
 }
 
 export const ORDER_CREATE_KEYS = [
@@ -52,7 +53,7 @@ export const orderFields: OrderField[] = [
   { key: 'plasmid_status', label: '质粒状态', width: 120, max: 128, type: 'select', options: PLASMID_STATUS_SELECT_OPTIONS },
   { key: 'infection_date', label: '感染日期', width: 128, type: 'date' },
   { key: 'basal_cell', label: '基底细胞', width: 140, max: 255, type: 'select', options: BASAL_CELL_OPTIONS },
-  { key: 'experiment_status', label: '实验状态', width: 120, max: 128, type: 'select', options: EXPERIMENT_STATUS_OPTIONS },
+  { key: 'experiment_status', label: '实验状态', width: 120, max: 128, type: 'select', options: EXPERIMENT_STATUS_SELECT_OPTIONS },
   { key: 'remarks', label: '备注', width: 200, type: 'textarea', max: 2000 },
 ];
 
@@ -97,7 +98,7 @@ export const ORDER_HEADER_COLUMNS = Object.fromEntries(
         label: field.label,
         type: field.type === 'date' ? 'date' : 'text',
         values: 'recent',
-        ...(field.key === 'plasmid_status' ? { blankLabel: PLASMID_STATUS_EMPTY_LABEL } : {}),
+        ...(field.options?.includes(ORDER_STATUS_EMPTY_LABEL) ? { blankLabel: ORDER_STATUS_EMPTY_LABEL } : {}),
         ...(QUICK_TOP[field.key] ? { top: { ...QUICK_TOP[field.key], options: field.options } } : {}),
       },
     ]),

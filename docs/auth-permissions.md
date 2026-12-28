@@ -295,7 +295,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 在「系统管理 → 用户权限」按权限包或个人权限分配，四个页面独立授权，不自动加入已有角色或权限包。
 
 - `cell_line.page.order`：查看细胞下单列表及详情，允许 `GET /api/cell-line-construction/orders`、`POST /api/cell-line-construction/orders/list` 和 `POST /api/cell-line-construction/orders/column_values`。列表不按下单人或创建人过滤。有查看权限即可勾选并导出当前列表里的订单。
-- `cell_line.order.create`：同时拥有细胞下单查看权限时，显示「下单」按钮并允许 `POST /api/cell-line-construction/orders`。下单只填写检测需求及以前的列。允许代填下单人，创建人取当前登录账号，审计操作为「细胞下单」。
+- `cell_line.order.create`：同时拥有细胞下单查看权限时，显示「下单」按钮并允许 `POST /api/cell-line-construction/orders`。下单只填写检测需求及以前的列，项目编号可留空。允许代填下单人，创建人取当前登录账号，审计操作为「细胞下单」。
 - `cell_line.order.edit`：同时拥有细胞下单查看权限时，显示操作列「编辑」并允许 `POST /api/cell-line-construction/orders/{id}/update`。编辑只补质粒状态及以后的列。审计操作为「编辑细胞订单」。
 - `cell_line.order.delete`：同时拥有细胞下单查看权限时，显示操作列「删除」并允许 `POST /api/cell-line-construction/orders/{id}/delete`。审计操作为「删除细胞订单」。
 - `cell_line.page.inventory`：查看细胞盘库预览页。

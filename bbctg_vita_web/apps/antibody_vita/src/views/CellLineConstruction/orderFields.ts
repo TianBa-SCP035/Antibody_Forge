@@ -14,7 +14,7 @@ interface OrderField {
 export const PLASMID_STATUS_OPTIONS = ['质粒大提中', '质粒大提完成'];
 export const PLASMID_STATUS_EMPTY_LABEL = '——';
 export const PLASMID_STATUS_SELECT_OPTIONS = [...PLASMID_STATUS_OPTIONS, PLASMID_STATUS_EMPTY_LABEL];
-export const BASAL_CELL_OPTIONS = ['CHO-S', 'SHO-K1', 'KOP293'];
+export const BASAL_CELL_OPTIONS = ['CHO-S', 'CHO-K1', 'KOP293'];
 export const EXPERIMENT_STATUS_OPTIONS = ['实验开始', '实验中止', '实验完成'];
 
 export const ORDER_SELECT_OPTIONS: Record<string, string[]> = {
@@ -40,10 +40,7 @@ export const ORDER_EDIT_KEYS = [
 export const orderFields: OrderField[] = [
   { key: 'target', label: '靶点', width: 128, max: 255, required: true },
   { key: 'registration_date', label: '登记日期', width: 128, type: 'date' },
-  {
-    key: 'project_no', label: '项目编号', width: 156, max: 128,
-    required: true, hint: '请大家务必填写',
-  },
+  { key: 'project_no', label: '项目编号', width: 156, max: 128 },
   { key: 'ordered_by', label: '下单人', width: 108, max: 128, required: true },
   { key: 'cell_name', label: '细胞名称', width: 160, max: 255, required: true },
   { key: 'quantity', label: '需求量', width: 112, max: 128, required: true },

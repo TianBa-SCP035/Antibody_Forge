@@ -21,7 +21,7 @@ class CellLineOrder(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     target: Mapped[str | None] = mapped_column(String(255), comment="靶点")
     registration_date: Mapped[str] = mapped_column(DateString, comment="登记日期")
-    project_no: Mapped[str] = mapped_column(String(128), comment="项目编号")
+    project_no: Mapped[str | None] = mapped_column(String(128), comment="项目编号")
     ordered_by: Mapped[str] = mapped_column(String(128), comment="下单人")
     category: Mapped[str | None] = mapped_column(String(128), comment="类别")
     required_date: Mapped[str | None] = mapped_column(DateString, comment="需求日期")

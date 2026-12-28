@@ -147,7 +147,7 @@ class CellLineOrderTests(DbTestCase):
 
     def test_invalid_inputs_do_not_create_records(self):
         for invalid in (
-            {"project_no": " "},
+            {"project_no": "x" * 129},
             {"target": " "}, {"cell_name": None}, {"quantity": ""}, {"plasmid_name": "\t"},
         ):
             with self.subTest(invalid=list(invalid)):
@@ -173,6 +173,34 @@ class CellLineOrderTests(DbTestCase):
         blank = self.client.post("/orders", json={**payload, "project_no": "P-02", "test_requirements": "  "})
         self.assertEqual(blank.status_code, 200)
         self.assertIsNone(blank.json()["data"]["test_requirements"])
+
+    def test_create_allows_missing_or_blank_project_no(self):
+        payload = {key: value for key, value in self.required.items() if key != "project_no"}
+        for extra in ({}, {"project_no": None}, {"project_no": " \t"}):
+            with self.subTest(extra=extra):
+                response = self.client.post("/orders", json={**payload, **extra})
+                self.assertEqual(response.status_code, 200)
+                self.assertIsNone(response.json()["data"]["project_no"])
+        self.assertEqual(self.db.scalars(select(CellLineOrder.project_no)).all(), [None] * 3)
+
+    def test_cho_k1_option_also_matches_legacy_rows(self):
+        legacy = self.client.post("/orders", json=self.required).json()["data"]
+        row = self.db.get(CellLineOrder, legacy["id"])
+        row.basal_cell = "SHO-K1"
+        self.db.commit()
+        current = self.client.post("/orders", json=self.required).json()["data"]
+        updated = self.client.post(f"/orders/{current['id']}/update", json={"basal_cell": "CHO-K1"})
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()["data"]["basal_cell"], "CHO-K1")
+        query = self.client.post("/orders/list", json={
+            "field_filters": [{"field": "basal_cell", "values": ["CHO-K1"]}],
+        }).json()["data"]
+        self.assertEqual([(item["id"], item["basal_cell"]) for item in query["items"]], [
+            (current["id"], "CHO-K1"), (legacy["id"], "CHO-K1"),
+        ])
+        values = self.client.post("/orders/column_values", json={"field": "basal_cell"}).json()["data"]
+        self.assertEqual(values["items"], [{"value": "CHO-K1", "count": 2}])
+        self.assertEqual(row.basal_cell, "SHO-K1")
 
     def test_delete_removes_one_order(self):
         created = self.client.post("/orders", json=self.required).json()["data"]

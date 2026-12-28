@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
@@ -12,6 +12,7 @@ from modules.auth.dependencies import actor_name
 from utils.clock import today_local
 from utils.filter_values import like_contains
 from utils.header_filters import (
+    HeaderColumn,
     header_column_values,
     header_columns,
     header_filter_clauses,
@@ -21,8 +22,15 @@ from utils.model_fields import clean_field, model_fields
 from utils.pagination import paginate_select
 
 FIELDS = model_fields(CellLineOrder)
-SORT_COLUMNS = header_columns({key: field for key, field in FIELDS.items() if key != "remarks"})
-HEADER_COLUMNS = header_columns(FIELDS)
+LEGACY_CHO_K1 = "SHO-K1"
+CHO_K1 = "CHO-K1"
+# 旧拼写按同一个选项显示、筛选和排序，不批量改动历史数据。
+BASAL_CELL_COLUMN = case(
+    (CellLineOrder.basal_cell == LEGACY_CHO_K1, CHO_K1),
+    else_=CellLineOrder.basal_cell,
+)
+HEADER_COLUMNS = header_columns(FIELDS, basal_cell=HeaderColumn(BASAL_CELL_COLUMN))
+SORT_COLUMNS = {key: column for key, column in HEADER_COLUMNS.items() if key != "remarks"}
 KEYWORD_COLUMNS = (
     CellLineOrder.project_no,
     CellLineOrder.target,
@@ -31,6 +39,7 @@ KEYWORD_COLUMNS = (
     CellLineOrder.plasmid_name,
     CellLineOrder.test_requirements,
     CellLineOrder.basal_cell,
+    BASAL_CELL_COLUMN,
     CellLineOrder.experiment_status,
     CellLineOrder.remarks,
 )
@@ -41,7 +50,7 @@ TEXT_FILTER_COLUMNS = {
 }
 SELECT_OPTIONS = {
     "plasmid_status": ("质粒大提中", "质粒大提完成"),
-    "basal_cell": ("CHO-S", "SHO-K1", "KOP293"),
+    "basal_cell": ("CHO-S", CHO_K1, "KOP293"),
     "experiment_status": ("实验开始", "实验中止", "实验完成"),
 }
 CREATE_KEYS = (
@@ -54,7 +63,10 @@ EDIT_KEYS = (
 
 
 def _serialize(order: CellLineOrder) -> dict:
-    return {"id": order.id, **{key: getattr(order, key) for key in FIELDS}}
+    data = {"id": order.id, **{key: getattr(order, key) for key in FIELDS}}
+    if data["basal_cell"] == LEGACY_CHO_K1:
+        data["basal_cell"] = CHO_K1
+    return data
 
 
 def _filter_clauses(
@@ -153,6 +165,8 @@ def _clean_values(data: dict, keys: tuple[str, ...]) -> dict:
         if raw is not None and not isinstance(raw, str):
             raise ValueError(f"{field.label}格式不正确")
         values[key] = clean_field(field, raw, keep_breaks=key in {"test_requirements", "remarks"})
+    if values.get("basal_cell") == LEGACY_CHO_K1:
+        values["basal_cell"] = CHO_K1
     for key, options in SELECT_OPTIONS.items():
         if key in values and values[key] and values[key] not in options:
             raise ValueError(f"{FIELDS[key].label}不在可选范围内")
@@ -164,10 +178,7 @@ def create_order(db: Session, data: dict, user: SysUser) -> dict:
     values = _clean_values(data, CREATE_KEYS)
     values["registration_date"] = values["registration_date"] or today_local()
     values["ordered_by"] = values["ordered_by"] or actor_name(user)
-    for key in (
-        "target", "ordered_by", "cell_name", "quantity", "plasmid_name",
-        "project_no",
-    ):
+    for key in ("target", "ordered_by", "cell_name", "quantity", "plasmid_name"):
         if not values[key]:
             raise ValueError(f"{FIELDS[key].label}不能为空")
     order = CellLineOrder(**values, created_by=user.id)

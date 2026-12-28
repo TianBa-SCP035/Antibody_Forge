@@ -9,7 +9,7 @@ export interface CellLineOrder {
   id: number;
   target: null | string;
   registration_date: string;
-  project_no: string;
+  project_no: null | string;
   ordered_by: string;
   category: null | string;
   required_date: null | string;

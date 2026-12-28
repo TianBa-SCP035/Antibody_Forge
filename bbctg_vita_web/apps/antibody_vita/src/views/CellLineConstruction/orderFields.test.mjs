@@ -88,10 +88,11 @@ test('查询栏不再显示关键词框，其余快捷条件还在', () => {
 })
 
 test('细胞下单的必填项和日期控件与其他文本列分开', () => {
-  const required = orderFields.filter((field) => field.required)
+  const required = orderCreateFields.filter((field) => field.required)
   assert.deepEqual(required.map((field) => field.key), [
-    'target', 'project_no', 'ordered_by', 'cell_name', 'quantity', 'plasmid_name',
+    'target', 'ordered_by', 'cell_name', 'quantity', 'plasmid_name',
   ])
+  assert.equal(orderCreateFields.find((field) => field.key === 'project_no').hint, undefined)
   const dates = orderFields.filter((field) => field.type === 'date')
   assert.deepEqual(dates.map((field) => field.key), ['registration_date', 'infection_date'])
 })
@@ -123,7 +124,8 @@ test('表头筛选菜单覆盖除备注外的全部列，详情抽屉完整覆�
   assert.deepEqual(PLASMID_STATUS_SELECT_OPTIONS, ['质粒大提中', '质粒大提完成', PLASMID_STATUS_EMPTY_LABEL])
   assert.equal(plasmidStatusStoredValue(PLASMID_STATUS_EMPTY_LABEL), '')
   assert.equal(plasmidStatusStoredValue(''), '')
-  assert.deepEqual(ORDER_SELECT_OPTIONS.basal_cell, ['CHO-S', 'SHO-K1', 'KOP293'])
+  assert.deepEqual(ORDER_SELECT_OPTIONS.basal_cell, ['CHO-S', 'CHO-K1', 'KOP293'])
+  assert.deepEqual(orderEditFields.find((field) => field.key === 'basal_cell').options, ORDER_SELECT_OPTIONS.basal_cell)
   assert.deepEqual(ORDER_SELECT_OPTIONS.experiment_status, ['实验开始', '实验中止', '实验完成'])
   assert.deepEqual(ORDER_HEADER_COLUMNS.plasmid_status.top.options, PLASMID_STATUS_SELECT_OPTIONS)
   assert.equal(ORDER_HEADER_COLUMNS.plasmid_status.blankLabel, '——')

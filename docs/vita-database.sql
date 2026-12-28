@@ -164,7 +164,7 @@ CREATE TABLE IF NOT EXISTS cell_line_order (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
   target VARCHAR(255) NULL COMMENT '靶点',
   registration_date DATE NOT NULL COMMENT '登记日期',
-  project_no VARCHAR(128) NOT NULL COMMENT '项目编号',
+  project_no VARCHAR(128) NULL COMMENT '项目编号',
   ordered_by VARCHAR(128) NOT NULL COMMENT '下单人',
   category VARCHAR(128) NULL COMMENT '类别',
   required_date DATE NULL COMMENT '需求日期',

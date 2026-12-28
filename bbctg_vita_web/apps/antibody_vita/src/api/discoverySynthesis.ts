@@ -189,6 +189,13 @@ export function exportSynthesisPlateLayout(id: number | string) {
   });
 }
 
+export function fetchShipping(id: number | string, refresh = false) {
+  const path = '/discovery/synthesis-progress/shipping';
+  return refresh
+    ? requestClient.post(path + '/query', {}, { params: { id }, timeout: 20000 })
+    : requestClient.get(path, { params: { id } });
+}
+
 export function fetchSynthesisPlateLayoutPreview(id: number | string) {
   return requestClient.get('/discovery/synthesis-progress/plate_layout/preview', {
     params: { id },

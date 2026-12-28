@@ -251,6 +251,9 @@ class DiscoverySynthesisOrder(Base):
     order_sender: Mapped[str | None] = mapped_column(String(128), comment="下单人")
     arrival_count: Mapped[int | None] = mapped_column(Integer, comment="发货个数")
     arrival_date: Mapped[str | None] = mapped_column(DateString, comment="发货日期")
+    tracking_number: Mapped[str | None] = mapped_column(Text, comment="快递单号")
+    shipping_date: Mapped[str | None] = mapped_column(DateString, comment="首次上清实际发货日期")
+    shipping_checked_at: Mapped[datetime | None] = mapped_column(DateTime, comment="发货补查时间")
     supernatant_checked_at: Mapped[object | None] = mapped_column(DateTime, comment="上清补查时间")
     affinity_status: Mapped[str | None] = mapped_column(String(32), comment="亲和力检测状态")
     affinity_owner: Mapped[str | None] = mapped_column(String(64), comment="亲和力人员")
@@ -305,6 +308,12 @@ class DiscoverySynthesisOrder(Base):
         comment="更新时间",
     )
 
+    def reset_shipping(self) -> None:
+        """订单或公司变更时清理原包裹数据，保留独立填入的发货日期。"""
+        if self.shipping_date and self.arrival_date == self.shipping_date:
+            self.arrival_date = None
+        self.shipping_date = self.tracking_number = self.shipping_checked_at = None
+
     def to_dict(self) -> dict:
         def format_time(dt):
             if dt is None:
@@ -337,6 +346,8 @@ class DiscoverySynthesisOrder(Base):
             "synthetic_count": self.synthetic_count,
             "synthetic_date": self.synthetic_date,
             "order_sender": self.order_sender,
+            "tracking_number": self.tracking_number,
+            "shipping_date": self.shipping_date,
             "arrival_count": self.arrival_count,
             "arrival_date": self.arrival_date,
             "supernatant_checked_at": format_time(self.supernatant_checked_at),

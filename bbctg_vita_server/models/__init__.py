@@ -1,5 +1,6 @@
 from models.cell_line import CellLineOrder
 from models.order_sync import OrderSync, OrderSyncBoard
+from models.shipping import ShippingRecord
 from models.supernatant import SynthesisSupernatantWell
 from models.target import Target
 from models.discovery import (
@@ -90,6 +91,7 @@ __all__ = [
     "CellLineOrder",
     "OrderSync",
     "OrderSyncBoard",
+    "ShippingRecord",
     "SynthesisSupernatantWell",
     "Target",
     "DiscoveryAffinityDetection",

@@ -14,6 +14,7 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, permission_denied, require
 from modules.discovery.permissions import VIEW_POSITIVE_RATE
 from modules.discovery.synthesis_progress import affinity_files, order_files, positive_rate, service
+from modules.shipping import service as shipping
 from modules.system.audit_routes import audit_quiet
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 from utils.model_fields import fields_request_model
@@ -324,6 +325,25 @@ def synthesis_transfection_pairs(
     db: Session = Depends(get_db),
 ) -> dict:
     return success(order_files.transfection_pairs(db, id))
+
+
+@router.get("/shipping", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
+def shipping_records(id: int = Query(gt=0), db: Session = Depends(get_db)) -> dict:
+    return success(shipping.details(db, order_files._order(db, id)))
+
+
+@router.post("/shipping/query", dependencies=[
+    require(SYNTHESIS_VIEW_PERMISSION), audit_quiet("向合成公司查询发货信息", "synthesis_progress")
+])
+def query_shipping(id: int = Query(gt=0), db: Session = Depends(get_db),
+                   context: UserContext = Depends(get_user_context)) -> dict:
+    row = order_files._order(db, id)
+    if row.supply_mode != shipping.SUPPLY_MODE_ARRIVAL:
+        raise ValueError("仅合成到货订单支持查询")
+    message = shipping.pull(db, *shipping.identity(row))
+    db.refresh(row)
+    return success(_visible({"records": shipping.details(db, row), "message": message,
+                             "row": service.serialize_order(row)}, _user_scopes(context)))
 
 
 @router.get("/plate_layout", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])

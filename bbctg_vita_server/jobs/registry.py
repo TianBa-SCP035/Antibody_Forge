@@ -12,6 +12,7 @@ from jobs.employee_profile_sync import employee_profile_sync_job
 from jobs.labillion_status_sync import labillion_status_sync_job
 from jobs.lnp_weekly import lnp_weekly_push_job
 from jobs.serum_status import auto_update_status_job
+from jobs.shipping_pull import shipping_pull_job
 from jobs.supernatant_pull import supernatant_pull_job
 from jobs.synthesis_order_sync import synthesis_order_sync_job
 from jobs.package_statistics import package_progress_job, package_statistics_job
@@ -64,6 +65,13 @@ SCHEDULED_JOBS = [
         "resource": "synthesis_progress",
         "feature_code": "job.discovery_synthesis_order_sync",
         "func": synthesis_order_sync_job,
+    },
+    {
+        "id": "discovery_shipping_pull",
+        "name": "合成公司发货补查",
+        "resource": "synthesis_progress",
+        "feature_code": "job.discovery_shipping_pull",
+        "func": shipping_pull_job,
     },
     {
         "id": "discovery_supernatant_pull",

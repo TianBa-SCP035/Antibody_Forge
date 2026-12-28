@@ -699,6 +699,12 @@
               @locked="notifyLocked(fieldLockReason(row, 'target_type'))"
             />
           </template>
+          <template #tracking_number="{ row }">
+            <el-button v-if="row.supply_mode === '合成到货' && row.order_no" link type="primary" @click.stop="openShipping(row)">
+              {{ row.tracking_number?.split('、')[0] || '查看发货' }}
+              <span v-if="row.tracking_number?.includes('、')">等{{ row.tracking_number.split('、').length }}单</span>
+            </el-button>
+          </template>
           <template #affinity_date="{ row }">
             <SynthesisResultButtons
               with-date
@@ -933,6 +939,8 @@
         />
       </template>
       <template #field="{ field }">
+        <el-button v-if="field.key === 'arrival_date' && editingRow.id && editingRow.order_no && editingRow.supply_mode === '合成到货'"
+          link type="primary" @click="openShipping(editingRow)">发货信息</el-button>
         <div v-if="field.key === 'affinity_files'" class="affinity-files">
           <div v-for="group in affinityArchiveGroups" :key="group.zip.id" class="affinity-file-row">
             <span class="affinity-file-name" @click="openAffinityPreview(group)">{{ group.zip.original_name }}</span>
@@ -1072,6 +1080,22 @@
       :can-manage="canManageResultFiles"
       @files="onResultFiles"
     />
+    <el-dialog v-model="shippingVisible" title="发货信息" width="min(620px, 94vw)" append-to-body>
+      <div>订单号　{{ shippingRow?.order_no }}</div>
+      <el-table v-loading="shippingLoading" :data="packages" empty-text="暂无发货记录" max-height="420">
+        <el-table-column prop="send_out_date" label="发货日期" width="120" />
+        <el-table-column prop="goods" label="货名" min-width="130" />
+        <el-table-column label="快递单号（点击复制）" min-width="185">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="copyBannerCode(row.tracking_number)">{{ row.tracking_number }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="shippingVisible = false">关闭</el-button>
+        <el-button type="primary" :loading="shippingLoading" @click="loadShipping(true)">向合成公司查询</el-button>
+      </template>
+    </el-dialog>
     <SynthesisPlateLayoutDialog v-model="plateLayoutVisible" :row="plateLayoutRow" @refreshed="applySavedFields" />
     <el-dialog
       v-model="cellLineVisible"
@@ -1257,6 +1281,8 @@ import {
   ElCheckbox,
   ElDatePicker,
   ElDialog,
+  ElTable,
+  ElTableColumn,
   ElIcon,
   ElInput,
   ElMessage,
@@ -1338,6 +1364,7 @@ import { listPageMixin } from '#/utils/listPage'
 import { createLatestRequest } from '#/utils/latestRequest'
 import { loadListFilters, saveListFilters } from '#/utils/listFilterStorage'
 import { listTableLockMixin } from '#/utils/listTableLock'
+import { fetchShipping } from '#/api/discoverySynthesis'
 import { copyToClipboard } from '#/utils/clipboard'
 import { downloadBlob } from '#/utils/file-resource'
 import { WORKBENCH_PRIORITY_DEFAULT } from '#/utils/serumProjectStatus'
@@ -1579,6 +1606,8 @@ export default {
     ElCheckbox,
     ElDatePicker,
     ElDialog,
+    ElTable,
+    ElTableColumn,
     ElIcon,
     ElInput,
     UploadFilled,
@@ -1690,6 +1719,11 @@ export default {
       pendingFolder: null,
       stageDropOver: false,
       stageDragDepth: 0,
+      shippingVisible: false,
+      shippingLoading: false,
+      shippingRow: null,
+      shippingRequest: 0,
+      packages: [],
       plateLayoutVisible: false,
       plateLayoutRow: null,
       headerMenuColumns: HEADER_MENU_COLUMNS,
@@ -2329,6 +2363,7 @@ export default {
       return this.canEngEdit && isEngineeringRow((row?.id && this.rowBaselines.get(row.id)) || row)
     },
     canEditField(row, fieldKey, options) {
+      if (fieldKey === 'tracking_number' || (fieldKey === 'arrival_date' && row?.shipping_date)) return false
       if (row && !row.id) return this.canSetOnCreate(fieldKey, row)
       if (fieldKey === 'synthesis_remark') return Boolean(row?.id)
       if (fieldKey === 'synthesis_order_id' || fieldKey === 'order_sender') {
@@ -2408,6 +2443,7 @@ export default {
     },
     fieldLockReason(row, key) {
       if (!row || this.canEditField(row, key)) return ''
+      if (key === 'tracking_number' || (key === 'arrival_date' && row.shipping_date)) return '由合成公司发货记录提供'
       const label = FIELD_LABELS[key] || '该字段'
       if (key === 'synthesis_order_id' || key === 'order_sender') return `「${label}」由系统自动生成，不能修改`
       if (key === 'order_no' && isTransfectionOrderNo(row.order_no)) return TRANSFECTION_ORDER_NO_MESSAGE
@@ -2494,6 +2530,29 @@ export default {
     plateLayoutTitle(row) {
       const wells = Number(row?.supernatant?.wells) || 0
       return wells ? `已收到 ${wells} 孔，点击预览和下载` : '还没收到合成公司的上清板布局，点击查看'
+    },
+    openShipping(row) {
+      this.shippingRow = row
+      this.packages = []
+      this.shippingVisible = true
+      this.loadShipping(false)
+    },
+    async loadShipping(refresh) {
+      const request = ++this.shippingRequest
+      this.shippingLoading = true
+      try {
+        const res = await fetchShipping(this.shippingRow.id, refresh)
+        if (request !== this.shippingRequest || !this.shippingVisible) return
+        this.packages = refresh ? res.records : res
+        if (refresh) {
+          this.applySavedFields(res.row)
+          ElMessage.info(res.message)
+        }
+      } catch {
+        // 请求客户端统一提示错误
+      } finally {
+        if (request === this.shippingRequest) this.shippingLoading = false
+      }
     },
     openPlateLayout(row) {
       if (!this.showPlateLayout(row)) return
@@ -2620,6 +2679,8 @@ export default {
       this.assayBreakdownRequest.cancel()
       this.assayBreakdownVisible = false
       this.pairingVisible = false
+      this.shippingVisible = false
+      this.shippingRequest++
       this.plateLayoutVisible = false
       this.cellLineVisible = false
       this.resultVisible = false

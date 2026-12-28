@@ -166,12 +166,12 @@ def _mark_shipped(db: Session, order_no: str, ship_date: str, well_count: int, *
             _ci_eq(db, DiscoverySynthesisOrder.order_no, order_no),
             DiscoverySynthesisOrder.supply_mode == SUPPLY_MODE_ARRIVAL,
             DiscoverySynthesisOrder.status.not_in((STATUS_COMPLETED, STATUS_CANCELLED)),
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     ).all()
     status_changed = False
     for row in orders:
         row.arrival_count = well_count
-        if row.arrival_date == ship_date or (keep_date and row.arrival_date):
+        if row.shipping_date or row.arrival_date == ship_date or (keep_date and row.arrival_date):
             continue
         before = row.status
         row.arrival_date = ship_date

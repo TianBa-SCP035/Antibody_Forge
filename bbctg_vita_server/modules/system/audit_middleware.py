@@ -29,7 +29,7 @@ _BUSINESS_CODE_PREFIX = re.compile(
     rb'^\s*\{\s*"code"\s*:\s*(-?\d+)',
 )
 # 对外约定 code 1 成功、0 失败的接口，只按 HTTP 状态判定结果
-_PARTNER_CODE_PATHS = frozenset({"/api/protein-supernatant/receive"})
+_PARTNER_CODE_PATHS = frozenset({"/api/protein-supernatant/receive", "/api/synthesis-shipping/receive"})
 
 
 class AuditMiddleware:

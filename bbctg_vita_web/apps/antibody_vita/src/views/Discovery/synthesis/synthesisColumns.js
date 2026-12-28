@@ -432,6 +432,13 @@ export const FIELDS = defineFields({
     list: { minWidth: 90 },
     sheet: { width: 92 },
   },
+  tracking_number: {
+    label: '快递单号',
+    type: 'text',
+    header: { type: 'enum', values: 'all' },
+    list: { show: true, minWidth: 155 },
+    sheet: { width: 165, readonly: true, lockHint: '由合成公司发送' },
+  },
   arrival_date: {
     label: '发货日期',
     type: 'date',
@@ -913,7 +920,7 @@ export function synthesisActionWidth(rows, layoutFor) {
 
 const SYNTHESIS_WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'target_name', 'target_type', 'mouse_strain', 'synthesis_code', 'batch_label',
-  'synthetic_count', 'synthetic_date', 'arrival_date', 'affinity_date', 'affinity_result', 'flow_date', 'selection_method', 'is_rechoose',
+  'synthetic_count', 'synthetic_date', 'arrival_date', 'tracking_number', 'affinity_date', 'affinity_result', 'flow_date', 'selection_method', 'is_rechoose',
   'order_no', 'arrival_count', 'affinity_owner', 'owner', 'remark', 'report_reason', 'flow_note',
   'synthetic_corp', 'order_sender', 'order_kind', 'supply_mode', 'target_codes', 'project_code', 'pm', 'study_type',
   'eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result',
@@ -974,7 +981,7 @@ export function withSynthesisPlanDate(columns, afterKey) {
 
 export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'target_codes', 'project_code', 'target_name', 'target_type', 'mouse_strain',
-  'order_no', 'synthesis_code', 'batch_label', 'synthetic_count', 'synthetic_date', 'arrival_count', 'arrival_date',
+  'order_no', 'synthesis_code', 'batch_label', 'synthetic_count', 'synthetic_date', 'arrival_count', 'arrival_date', 'tracking_number',
   'affinity_date', 'affinity_result', 'flow_date', 'remark', 'transient_cell_line', 'tumor_cell_line', 'flow_note', 'report_reason', 'selection_method',
   'is_rechoose', 'affinity_owner', 'owner', 'synthetic_corp', 'order_sender', 'order_kind', 'supply_mode', 'pm',
   'study_type', 'eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result',

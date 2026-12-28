@@ -1034,6 +1034,19 @@ CREATE TABLE IF NOT EXISTS discovery_affinity_file (
   CONSTRAINT fk_affinity_file_detection FOREIGN KEY (detection_id) REFERENCES discovery_affinity_detection (id)
 ) COMMENT='亲和力检测附件';
 
+CREATE TABLE IF NOT EXISTS synthesis_shipping_record (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  corp_name VARCHAR(64) NOT NULL,
+  order_no VARCHAR(64) NOT NULL,
+  tracking_number VARCHAR(128) NOT NULL,
+  goods VARCHAR(32) NOT NULL,
+  send_out_date DATE NOT NULL,
+  source VARCHAR(8) NOT NULL,
+  received_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  UNIQUE KEY uk_shipping_package (corp_name, order_no, tracking_number)
+) COMMENT='合成发货记录';
+
 CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   synthesis_order_id VARCHAR(32) NOT NULL COMMENT '系统单号',
@@ -1060,6 +1073,9 @@ CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   order_sender VARCHAR(128) NULL COMMENT '下单人',
   arrival_count INT NULL COMMENT '发货个数',
   arrival_date DATE NULL COMMENT '发货日期',
+  tracking_number TEXT NULL COMMENT '快递单号',
+  shipping_date DATE NULL COMMENT '首次上清实际发货日期',
+  shipping_checked_at DATETIME NULL COMMENT '发货补查时间',
   supernatant_checked_at DATETIME NULL COMMENT '上清补查时间',
   affinity_status VARCHAR(32) NULL COMMENT '亲和力检测状态',
   affinity_owner VARCHAR(64) NULL COMMENT '亲和力人员',

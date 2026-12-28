@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     supernatant_query_urls: str = ""
     # 各合成公司查询接口的请求头令牌，「合成公司=令牌」用英文分号分隔；没配的沿用 supernatant_receive_token。
     supernatant_query_tokens: str = ""
+    shipping_receive_token: str = ""
+    shipping_receive_ips: str = ""
+    shipping_query_urls: str = ""
+    shipping_query_tokens: str = ""
     public_api_base_url: str = ""
     # 蛋白基因名接口：转染导入只填蛋白名称、转染表里又没有时，按名称查重轻链；密钥放请求头 X-API-Key。
     protein_gene_api_url: str = ""

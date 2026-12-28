@@ -240,7 +240,7 @@
    - `SNAPSHOT_STORED_FIELDS`（存入 `source_snapshot` 的 **8 个字段**）：`DRIFT_COMPARE_FIELDS` 加 `synthesis_code`、`batch_label`。
    - `DRIFT_COMPARE_FIELDS`（参与差异比对的 **6 个字段**）：`order_no`、`synthetic_corp`、`synthetic_count`、`synthetic_date`、`selection_method`、`is_rechoose`。
    - `synthetic_count` 取 `a.syntheticcount`，`synthetic_date` 取 `a.syntheticdate`，原样取，不做修正。
-   - 发货日期 `arrival_date` 和发货个数 `arrival_count` 不从 One 取（One 的 `deliverydate`、`plasmidcounts`、`supernatantcounts` 记的是质粒），只由 [上清板布局接收](./supernatant-receive-api.md) 写入：某订单号收到孔位时，把订单号匹配（不区分大小写）、`合成到货`、未完成未取消的工单发货日期写成该订单第一批孔位的接收日期，发货个数写成该订单当前在板蛋白数（按样品名去重，不含未合成），发货日期变了就重新推导状态并在进入终态时重编队列。已完成、已取消的工单不改。两列仍可手动编辑；转染交接的工单照 §7 写入。
+   - 发货日期 `arrival_date` 和发货个数 `arrival_count` 不从 One 取（One 的 `deliverydate`、`plasmidcounts`、`supernatantcounts` 记的是质粒），实际发货日期优先采用接口 7 的首次上清发货日期。发货个数及缺少实际记录时的估算日期由 [上清板布局接收](./supernatant-receive-api.md) 写入。某订单号收到孔位时，把订单号匹配（不区分大小写）、`合成到货`、未完成未取消的工单发货日期写成该订单第一批孔位的接收日期，发货个数写成该订单当前在板蛋白数（按样品名去重，不含未合成），发货日期变了就重新推导状态并在进入终态时重编队列。已完成、已取消的工单不改。两列仍可手动编辑；转染交接的工单照 §7 写入。
    - `selection_method` 取 One `a.selectmethod`（逗号、顿号或加号分隔，去掉 `补挑` 后按预设顺序以顿号拼接）；`is_rechoose` 在 `a.isrechooseorder = 'true'` 或 `selectmethod` 含 `补挑` 时为 `是`，`'false'` 时为 `否`，其他为空。
    - 本地为空的快照字段（或重新绑定时仍等于上一版快照自动填入值的字段）自动用 One 库值回填，触及 `order_no` 时自动推导状态并在进入终态时重编队列。
    - `order_sender` 不进快照、不比对差异，每次核对都直接改成 One 当前值（One 没有上传记录时清空）。
@@ -303,3 +303,12 @@
 - **默认周期**：每隔 2 小时（起始 `00:50`）。
 - **执行逻辑**：挑出未完成未取消、有合成公司订单号（`TRF-` 转染工单号除外，改造和内部转染的外部送合订单号同样补查）、合成公司配了查询接口（`SUPERNATANT_QUERY_URLS`）、合成日期为空或已过 7 天、且一个上清孔位都没收到的工单，按上次补查时间（没查过的优先）、合成日期排序，每次最多查 40 个订单号。查到的布局按推送同样入库，但已有发货日期的工单不改日期（补查拿不到实际发货日），发货日期和发货个数仍只写到 `合成到货`；没有布局的说明合成公司还没发货。每单查完都写 `supernatant_checked_at`。运行摘要为「补查 N 单：查到 x，未发货 y，失败 z」。未配查询地址或 `SUPERNATANT_RECEIVE_TOKEN` 时记为 skipped。
 - 「未发货」与「未合成」的区分：查询没有布局为未发货；有布局但孔号为「未合成」的样品是合成失败，单独计数，不计入发货个数。
+
+## 8. 发货信息
+
+上线已有库先执行 [发货增量 SQL](../../shipping-upgrade.sql)，新库用全量 SQL。配置 `SHIPPING_RECEIVE_TOKEN`（请求头 `X-Callback-Token`）或 `SHIPPING_RECEIVE_IPS`（逗号分隔），两项均未设置时拒绝接收。旧板布局配置不变。
+
+- 合成公司按接口 7 推送至 `POST /api/synthesis-shipping/receive`。按公司、订单号、快递单号更新整条记录。兼容上清推送中的公司名，GentleGen 对应君跻，擎科生物对应擎科。推送和查询都保留分包历史，只有含上清的包裹参与发货日期计算。匹配公司和订单号相同的合成到货工单，跳过已取消，已完成只回填数据，不重新排队。
+- 合成与验证列表点击快递单号或抽屉中的发货信息，可查看并复制单号。详情和刷新分别使用 `GET /api/discovery/synthesis-progress/shipping?id=…` 和 `POST /api/discovery/synthesis-progress/shipping/query?id=…`，沿用页面查看权限。
+- 补查地址和可选令牌分别配置在 `SHIPPING_QUERY_URLS`、`SHIPPING_QUERY_TOKENS`，每项按「公司=值;公司=值」填写。向公司 POST 单个 orderNo，成功返回 code=1 和 data 数组，空数组表示暂无发货。刷新只新增或更新返回的包裹，不删除缺失记录。
+- 「合成公司发货补查」每两小时先关联早于工单到达的记录，再查询至多 40 张没有实际发货日的非终态外送工单。未配置地址时仅做本地关联。历史已完成订单可在详情中手动补查。

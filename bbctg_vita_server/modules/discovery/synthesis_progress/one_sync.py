@@ -514,6 +514,9 @@ def apply_remote_snapshot_to_row(
             and current_val == replace_from_snapshot.get(field)
         )
         if should_fill and current_val != remote_val:
+            if field in {"order_no", "synthetic_corp"} and (row.tracking_number or row.shipping_checked_at):
+                row.reset_shipping()
+                status_input_changed = True
             setattr(row, field, remote_val)
             changed = True
             if field == "order_no":

@@ -404,3 +404,11 @@ test('全阴整行红字，已取消整行蓝字，两个都占用蓝', () => {
   assert.equal(synthesisListRowClass({ id: 5, affinity_result: '阳性极少', status: '已完成' }), '')
   assert.equal(synthesisListRowClass({ id: 6, status: '已取消' }, 6), 'is-editing is-synthesis-row-blue')
 })
+
+test('发货日期后展示快递单号，Excel 中只读', () => {
+  for (const columns of [WORKBENCH_COLUMNS, SHEET_COLUMNS]) {
+    const index = columns.findIndex(item => item.key === 'arrival_date')
+    assert.equal(columns[index + 1].key, 'tracking_number')
+  }
+  assert.equal(SHEET_COLUMNS.find(item => item.key === 'tracking_number').edit, 'readonly')
+})

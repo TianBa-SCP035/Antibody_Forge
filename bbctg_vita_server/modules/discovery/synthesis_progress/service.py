@@ -175,6 +175,7 @@ FIELDS = model_fields(
         "owner_claimed_at",
         "source_snapshot",
         "supernatant_checked_at",
+        "tracking_number", "shipping_date", "shipping_checked_at",
     ),
 )
 
@@ -1081,6 +1082,7 @@ HEADER_COLUMNS = header_columns(
     selection_method=csv_column(_O.selection_method, tuple(SELECTION_METHOD_OPTIONS)),
     is_rechoose=HeaderColumn(_O.is_rechoose, order=RECHOOSE_OPTIONS),
     order_sender=HeaderColumn(_O.order_sender),
+    tracking_number=csv_column(_O.tracking_number),
     affinity_owner=csv_column(_O.affinity_owner),
     affinity_result=HeaderColumn(_O.affinity_result, order=tuple(AFFINITY_RESULT_OPTIONS)),
     owner=HeaderColumn(_O.owner, order=(UNCLAIMED_OWNER,)),
@@ -1155,6 +1157,7 @@ def _apply_list_filters(
             or_(
                 DiscoverySynthesisOrder.synthesis_order_id.like(like),
                 DiscoverySynthesisOrder.order_no.like(like),
+                DiscoverySynthesisOrder.tracking_number.like(like),
                 DiscoverySynthesisOrder.synthesis_code.like(like),
                 DiscoverySynthesisOrder.batch_label.like(like),
                 DiscoverySynthesisOrder.target_name.like(like),
@@ -1903,6 +1906,7 @@ def _apply_fields(
     row: DiscoverySynthesisOrder,
     data: dict[str, Any],
 ) -> None:
+    prev_shipping_key = (row.order_no, row.synthetic_corp, row.supply_mode)
     prev_order_no = row.order_no
     for field, spec in FIELDS.items():
         if field not in data:
@@ -1958,6 +1962,11 @@ def _apply_fields(
 
     _sync_flow_recheck(row, data)
     _apply_flow_plan_date_rules(row, data)
+
+    if prev_shipping_key != (row.order_no, row.synthetic_corp, row.supply_mode):
+        row.reset_shipping()
+    elif row.shipping_date:
+        row.arrival_date = row.shipping_date
 
     if row.order_no != prev_order_no:
         if _is_transfection_order_no(prev_order_no):
@@ -2618,6 +2627,7 @@ EXPORT_COLUMNS = (
     ("合成个数", "synthetic_count"),
     ("合成日期", "synthetic_date"),
     ("发货个数", "arrival_count"),
+    ("快递单号", "tracking_number"),
     ("发货日期", "arrival_date"),
     ("检测备注", "remark"),
     ("瞬转细胞系", "transient_cell_line"),

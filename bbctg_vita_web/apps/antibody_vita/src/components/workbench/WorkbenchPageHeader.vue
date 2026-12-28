@@ -14,6 +14,9 @@ defineProps({
       <p v-if="subtitle" class="page-subtitle">{{ subtitle }}</p>
       <slot name="extra" />
     </div>
+    <div v-if="$slots.center" class="header-center">
+      <slot name="center" />
+    </div>
     <div v-if="summary || total != null || $slots.default" class="header-actions">
       <span v-if="summary" class="total-count">{{ summary }}</span>
       <span v-else-if="total != null" class="total-count">共 {{ total }} 条</span>
@@ -24,6 +27,12 @@ defineProps({
 
 <style scoped src="./workbenchPanel.css"></style>
 <style scoped>
+.header-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .header-actions {
   justify-content: flex-end;
 }

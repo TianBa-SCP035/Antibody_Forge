@@ -6,12 +6,13 @@ import { onBeforeUnmount, onDeactivated, ref } from 'vue'
 import ListFilterSelect from '#/components/ListFilterSelect.vue'
 import { createLatestRequest } from '#/utils/latestRequest'
 
-const keyword = defineModel({ type: String, required: true })
+const keyword = defineModel({ type: String, default: '' })
 const advanced = defineModel('advanced', { type: Boolean, default: false })
 const props = defineProps({
-  placeholder: { type: String, required: true },
+  placeholder: { type: String, default: '' },
   title: { type: String, default: '' },
   advancedTitle: { type: String, default: '' },
+  showKeyword: { type: Boolean, default: true },
   fields: { type: Array, default: () => [] },
   loadValues: Function,
 })
@@ -80,6 +81,7 @@ function pasteCodes(field, event) {
 <template>
   <div class="filter-strip list-filter-controls" :class="{ 'has-fields': fields.length }">
     <ElInput
+      v-if="showKeyword"
       v-model="keyword"
       class="filter-keyword"
       clearable
@@ -105,6 +107,26 @@ function pasteCodes(field, event) {
         @keydown="searchOnEnter"
         @clear="$emit('search')"
       />
+      <ElSelect
+        v-else-if="field.options?.length"
+        class="quick-field"
+        :class="field.class"
+        :model-value="Array.isArray(field.value) ? (field.value[0] || '') : (field.value || '')"
+        :placeholder="field.placeholder"
+        :aria-label="field.label"
+        :title="`${field.label}：下拉选择`"
+        clearable
+        @update:model-value="$emit('field-change', field.key, $event || '')"
+        @change="$emit('search')"
+        @clear="$emit('search')"
+      >
+        <ElOption
+          v-for="item in field.options"
+          :key="item"
+          :label="item"
+          :value="item"
+        />
+      </ElSelect>
       <ElSelect
         v-else-if="field.multiple"
         class="quick-field"

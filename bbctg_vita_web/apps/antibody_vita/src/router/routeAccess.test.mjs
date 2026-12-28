@@ -164,7 +164,7 @@ test('/system 路由权限来自 system.ts 的路由记录', () => {
 })
 
 test('细胞系构建各页单独授权，父级和子级菜单开关同时生效', () => {
-  const pages = [['order', 'orders'], ['inventory', 'inventory'], ['query', 'query']]
+  const pages = [['order', 'orders'], ['inventory', 'inventory'], ['query', 'query'], ['plasmid_library', 'plasmid-library']]
   const root = '/cell-line-construction'
   const flags = ['menu.cell_line', ...pages.map(([key]) => `menu.cell_line.${key}`)]
   const features = (disabled) => ({

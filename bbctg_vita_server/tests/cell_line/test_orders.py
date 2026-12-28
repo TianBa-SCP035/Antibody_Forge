@@ -26,63 +26,86 @@ class CellLineOrderTests(DbTestCase):
         self.app.dependency_overrides[get_db] = lambda: self.db
         self.user = SysUser(id=8, username="tester", display_name="测试用户")
         self.app.dependency_overrides[get_current_user] = lambda: self.user
-        self.permissions = ["cell_line.page.order", "cell_line.order.create"]
+        self.permissions = ["cell_line.page.order", "cell_line.order.create", "cell_line.order.edit", "cell_line.order.delete"]
         self.app.dependency_overrides[get_user_context] = lambda: UserContext(
             self.user.id, self.user.username, self.user.display_name or self.user.username, [], self.permissions,
         )
         self.client = TestClient(self.app)
         self.addCleanup(self.client.close)
-        self.required = {"project_no": "P-01", "required_date": "2026-12-16", "test_requirements": "测试记录"}
+        self.required = {
+            "project_no": "P-01", "test_requirements": "测试记录",
+            "target": "示例靶点", "cell_name": "示例细胞", "quantity": "2", "plasmid_name": "示例质粒",
+        }
 
     def test_list_and_create_require_login(self):
         del self.app.dependency_overrides[get_current_user]
         del self.app.dependency_overrides[get_user_context]
         self.assertEqual(self.client.get("/orders").status_code, 401)
         self.assertEqual(self.client.post("/orders", json=self.required).status_code, 401)
+        self.assertEqual(self.client.post("/orders/1/update", json={}).status_code, 401)
+        self.assertEqual(self.client.post("/orders/1/delete").status_code, 401)
 
     def test_cell_line_permission_catalog_and_menus(self):
         permissions = {p["code"]: p for p in list_permissions() if p["module"] == "cell_line"}
         parent = FEATURE_INDEX["menu.cell_line"]["config"]["path"]
         self.assertEqual(parent, "/cell-line-construction")
-        for key, path in (("order", "orders"), ("inventory", "inventory"), ("query", "query")):
+        for key, path in (("order", "orders"), ("inventory", "inventory"), ("query", "query"), ("plasmid_library", "plasmid-library")):
             page = permissions[f"cell_line.page.{key}"]
             self.assertEqual(page["route_path"], f"{parent}/{path}")
             menu = FEATURE_INDEX[f"menu.cell_line.{key}"]["config"]
             self.assertEqual(menu["parent_code"], "menu.cell_line")
             self.assertEqual(menu["path"], page["route_path"])
         self.assertEqual(permissions["cell_line.order.create"]["parent_code"], "cell_line.page.order")
+        self.assertEqual(permissions["cell_line.order.delete"]["parent_code"], "cell_line.page.order")
+        self.assertEqual(permissions["cell_line.order.edit"]["parent_code"], "cell_line.page.order")
 
     def test_order_permissions_are_independent(self):
-        for codes in ([], ["cell_line.page.inventory"], ["cell_line.page.query"], ["cell_line.order.create"]):
+        for codes in ([], ["cell_line.page.inventory"], ["cell_line.page.query"], ["cell_line.page.plasmid_library"], ["cell_line.order.create"]):
             with self.subTest(codes=codes):
                 self.permissions[:] = codes
                 self.assertEqual(self.client.get("/orders").status_code, 403)
                 self.assertEqual(self.client.post("/orders/list", json={}).status_code, 403)
-                self.assertEqual(self.client.post("/orders/column_values", json={"field": "category"}).status_code, 403)
+                self.assertEqual(self.client.post("/orders/column_values", json={"field": "target"}).status_code, 403)
                 self.assertEqual(self.client.post("/orders", json=self.required).status_code, 403)
+                self.assertEqual(self.client.post("/orders/1/update", json={}).status_code, 403)
+                self.assertEqual(self.client.post("/orders/1/delete").status_code, 403)
         self.permissions[:] = ["cell_line.page.order"]
         self.assertEqual(self.client.get("/orders").status_code, 200)
         self.assertEqual(self.client.post("/orders/list", json={}).status_code, 200)
-        self.assertEqual(self.client.post("/orders/column_values", json={"field": "category"}).status_code, 200)
+        self.assertEqual(self.client.post("/orders/column_values", json={"field": "target"}).status_code, 200)
         self.assertEqual(self.client.post("/orders", json=self.required).status_code, 403)
+        self.assertEqual(self.client.post("/orders/1/update", json={}).status_code, 403)
+        self.assertEqual(self.client.post("/orders/1/delete").status_code, 403)
         self.assertEqual(self.client.get("/orders").json()["data"]["total"], 0)
 
     def test_all_columns_round_trip_and_other_users_can_read(self):
         fields = {
             **self.required, "target": "示例", "registration_date": "2026-12-15",
-            "ordered_by": "代填姓名", "category": "A", "cell_name": "记录一",
-            "quantity": "2 份", "plasmid_name": "记录二", "plasmid_status": "待确认",
-            "system_1": "甲", "system_2": "乙", "system_3": "丙",
-            "infection_date": "2026-12-17", "remarks": "第一行\n第二行",
+            "ordered_by": "代填姓名", "cell_name": "记录一",
+            "quantity": "2 份", "plasmid_name": "记录二", "plasmid_status": "质粒大提完成",
+            "infection_date": "2026-12-17", "basal_cell": "CHO-S", "experiment_status": "实验开始",
+            "remarks": "第一行\n第二行",
         }
         response = self.client.post("/orders", json={**fields, "created_by": 99, "id": 42})
         self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["data"]["plasmid_status"])
+        updated = self.client.post(f"/orders/{response.json()['data']['id']}/update", json={
+            "plasmid_status": "质粒大提完成", "infection_date": "2026-12-17",
+            "basal_cell": "CHO-S", "experiment_status": "实验开始", "remarks": "第一行\n第二行",
+            "project_no": "不应改",
+        })
+        self.assertEqual(updated.status_code, 200)
         row = self.db.scalars(select(CellLineOrder)).one()
         self.assertEqual(row.created_by, 8)
         self.assertNotEqual(row.id, 42)
+        self.assertEqual(row.project_no, "P-01")
         self.user = SysUser(id=9, username="reader")
         page = self.client.get("/orders").json()["data"]
-        self.assertEqual(page["items"], [{"id": row.id, **fields}])
+        self.assertEqual(page["items"][0]["id"], row.id)
+        for key, value in fields.items():
+            self.assertEqual(page["items"][0][key], value)
+        self.assertIsNone(page["items"][0]["required_date"])
+        self.assertIsNone(page["items"][0]["category"])
 
     def test_defaults_and_newest_first_across_pages(self):
         for code in ("A", "B"):
@@ -96,7 +119,9 @@ class CellLineOrderTests(DbTestCase):
 
     def test_sort_before_pagination_keeps_blanks_last_and_ties_newest_first(self):
         for code, day in (("C", "2026-12-01"), ("B", "2026-10-01"), ("A", "2026-12-01"), ("D", None)):
-            self.client.post("/orders", json={**self.required, "project_no": code, "infection_date": day})
+            created = self.client.post("/orders", json={**self.required, "project_no": code}).json()["data"]
+            if day:
+                self.client.post(f"/orders/{created['id']}/update", json={"infection_date": day})
         for field, direction, expected in (
             ("project_no", "asc", ["A", "B", "C", "D"]),
             ("infection_date", "asc", ["B", "A", "C", "D"]),
@@ -111,9 +136,9 @@ class CellLineOrderTests(DbTestCase):
 
     def test_sort_accepts_only_visible_columns_except_remarks(self):
         for field in (
-            "target", "registration_date", "project_no", "ordered_by", "category", "required_date",
+            "target", "registration_date", "project_no", "ordered_by",
             "cell_name", "quantity", "plasmid_name", "test_requirements", "plasmid_status",
-            "system_1", "system_2", "system_3", "infection_date",
+            "infection_date", "basal_cell", "experiment_status",
         ):
             self.assertEqual(self.client.get("/orders", params={"sort_field": field}).status_code, 200, field)
         for field, direction in (("remarks", "asc"), ("created_by", "desc"), ("unknown", "asc"), ("target", "bad")):
@@ -122,38 +147,71 @@ class CellLineOrderTests(DbTestCase):
 
     def test_invalid_inputs_do_not_create_records(self):
         for invalid in (
-            {"project_no": " "}, {"required_date": None}, {"test_requirements": "\t"},
-            {"required_date": "2026-02-30"}, {"infection_date": "bad"},
-            {"remarks": "x" * 2001}, {"category": []},
+            {"project_no": " "},
+            {"target": " "}, {"cell_name": None}, {"quantity": ""}, {"plasmid_name": "\t"},
         ):
             with self.subTest(invalid=list(invalid)):
                 response = self.client.post("/orders", json={**self.required, **invalid})
                 self.assertEqual(response.status_code, 422)
                 self.assertEqual(response.json()["code"], 1)
         self.assertEqual(self.client.get("/orders").json()["data"]["total"], 0)
+        created = self.client.post("/orders", json=self.required).json()["data"]
+        for invalid in (
+            {"infection_date": "bad"}, {"remarks": "x" * 2001}, {"basal_cell": []},
+            {"plasmid_status": "待确认"}, {"basal_cell": "HEK293"}, {"experiment_status": "进行中"},
+        ):
+            with self.subTest(invalid=list(invalid)):
+                response = self.client.post(f"/orders/{created['id']}/update", json=invalid)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["code"], 1)
+
+    def test_create_allows_empty_test_requirements(self):
+        payload = {key: value for key, value in self.required.items() if key != "test_requirements"}
+        response = self.client.post("/orders", json=payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["data"]["test_requirements"])
+        blank = self.client.post("/orders", json={**payload, "project_no": "P-02", "test_requirements": "  "})
+        self.assertEqual(blank.status_code, 200)
+        self.assertIsNone(blank.json()["data"]["test_requirements"])
+
+    def test_delete_removes_one_order(self):
+        created = self.client.post("/orders", json=self.required).json()["data"]
+        missing = self.client.post("/orders/999999/delete")
+        self.assertEqual(missing.status_code, 404)
+        deleted = self.client.post(f"/orders/{created['id']}/delete")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.json()["data"]["id"], created["id"])
+        self.assertEqual(self.client.get("/orders").json()["data"]["total"], 0)
+        self.permissions[:] = ["cell_line.page.order", "cell_line.order.create"]
+        again = self.client.post("/orders", json=self.required).json()["data"]
+        self.assertEqual(self.client.post(f"/orders/{again['id']}/delete").status_code, 403)
+        self.assertEqual(self.client.get("/orders").json()["data"]["total"], 1)
 
     def test_query_filters_and_column_values(self):
-        self.client.post("/orders", json={
+        first = self.client.post("/orders", json={
             **self.required,
             "project_no": "P-101",
             "target": "VISTA",
             "ordered_by": "张三",
-            "category": "稳转",
             "test_requirements": "流式高表达",
+        }).json()["data"]
+        self.client.post(f"/orders/{first['id']}/update", json={
+            "basal_cell": "CHO-S", "plasmid_status": "质粒大提中",
         })
-        self.client.post("/orders", json={
+        second = self.client.post("/orders", json={
             **self.required,
             "project_no": "P-202",
             "target": "PD1",
             "ordered_by": "李四",
-            "category": "瞬转",
-            "remarks": "特殊批次",
+        }).json()["data"]
+        self.client.post(f"/orders/{second['id']}/update", json={
+            "basal_cell": "KOP293", "plasmid_status": "质粒大提完成", "remarks": "特殊批次",
         })
         by_kw = self.client.post("/orders/list", json={"keyword": "特殊批次"}).json()["data"]
         self.assertEqual([item["project_no"] for item in by_kw["items"]], ["P-202"])
 
         by_header = self.client.post("/orders/list", json={
-            "field_filters": [{"field": "category", "values": ["稳转"]}],
+            "field_filters": [{"field": "basal_cell", "values": ["CHO-S"]}],
             "page": 5,
             "limit": 20,
         }).json()["data"]
@@ -161,10 +219,16 @@ class CellLineOrderTests(DbTestCase):
         self.assertEqual([item["project_no"] for item in by_header["items"]], ["P-101"])
 
         vals = self.client.post("/orders/column_values", json={
-            "field": "category",
-            "field_filters": [{"field": "category", "values": ["稳转"]}],
+            "field": "basal_cell",
+            "field_filters": [{"field": "basal_cell", "values": ["CHO-S"]}],
         }).json()["data"]
         self.assertEqual(
             [(item["value"], item["count"]) for item in vals["items"]],
-            [("瞬转", 1), ("稳转", 1)],
+            [("CHO-S", 1), ("KOP293", 1)],
         )
+        blank = self.client.post("/orders", json={**self.required, "project_no": "P-303"}).json()["data"]
+        self.assertIsNone(blank["plasmid_status"])
+        by_blank = self.client.post("/orders/list", json={
+            "field_filters": [{"field": "plasmid_status", "values": [""]}],
+        }).json()["data"]
+        self.assertEqual([item["project_no"] for item in by_blank["items"]], ["P-303"])

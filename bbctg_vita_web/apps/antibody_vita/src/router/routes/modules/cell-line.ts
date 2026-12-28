@@ -7,7 +7,7 @@ const routes: RouteRecordRaw[] = [
     path: '/cell-line-construction',
     redirect: '/cell-line-construction/orders',
     meta: {
-      authority: ['cell_line.page.order', 'cell_line.page.inventory', 'cell_line.page.query'],
+      authority: ['cell_line.page.order', 'cell_line.page.inventory', 'cell_line.page.query', 'cell_line.page.plasmid_library'],
       featureCode: 'menu.cell_line',
       icon: 'lucide:flask-conical',
       order: 55,
@@ -56,6 +56,21 @@ const routes: RouteRecordRaw[] = [
           previewOnly: true,
           order: 15,
           title: '细胞查询',
+        },
+      },
+      {
+        name: 'CellLinePlasmidLibrary',
+        path: '/cell-line-construction/plasmid-library',
+        component: () =>
+          import('#/views/CellLineConstruction/CellLinePlasmidLibrary.vue'),
+        meta: {
+          authority: ['cell_line.page.plasmid_library'],
+          featureCode: 'menu.cell_line.plasmid_library',
+          icon: 'lucide:database',
+          keepAlive: true,
+          previewOnly: true,
+          order: 20,
+          title: '质粒库数据',
         },
       },
     ],

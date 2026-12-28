@@ -1,6 +1,6 @@
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -95,3 +95,20 @@ def create_order(
     user: SysUser = Depends(get_current_user),
 ) -> dict:
     return success(service.create_order(db, data.model_dump(exclude_unset=True), user))
+
+
+@router.post("/orders/{order_id}/update", dependencies=[require(ORDER_PAGE), require("cell_line.order.edit", audit="编辑细胞订单")])
+def update_order(
+    data: OrderRequest,
+    order_id: int = Path(gt=0),
+    db: Session = Depends(get_db),
+) -> dict:
+    return success(service.update_order(db, order_id, data.model_dump(exclude_unset=True)))
+
+
+@router.post("/orders/{order_id}/delete", dependencies=[require(ORDER_PAGE), require("cell_line.order.delete", audit="删除细胞订单")])
+def delete_order(
+    order_id: int = Path(gt=0),
+    db: Session = Depends(get_db),
+) -> dict:
+    return success(service.delete_order(db, order_id))

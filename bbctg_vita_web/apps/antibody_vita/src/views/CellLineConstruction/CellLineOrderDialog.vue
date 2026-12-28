@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { FormInstance } from 'element-plus';
-import type { CellLineOrderDraft } from '#/api/cellLineOrders';
+import type { CellLineOrder, CellLineOrderDraft } from '#/api/cellLineOrders';
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useUserStore } from '@vben/stores';
 import {
   ElButton,
@@ -12,28 +12,48 @@ import {
   ElFormItem,
   ElInput,
   ElMessage,
+  ElOption,
+  ElSelect,
 } from 'element-plus';
 
-import { createCellLineOrder } from '#/api/cellLineOrders';
+import { createCellLineOrder, updateCellLineOrder } from '#/api/cellLineOrders';
 import { notifyApiError } from '#/api/errors';
 
-import { orderFields } from './orderFields';
+import {
+  orderCreateFields,
+  orderEditFields,
+  PLASMID_STATUS_EMPTY_LABEL,
+  plasmidStatusStoredValue,
+} from './orderFields';
 
 const visible = defineModel<boolean>({ required: true });
-const emit = defineEmits<{ created: [] }>();
+const props = defineProps<{ order?: CellLineOrder | null }>();
+const emit = defineEmits<{ saved: [] }>();
 const userStore = useUserStore();
 const form = ref<FormInstance>();
 const draft = ref<CellLineOrderDraft>({});
 const saving = ref(false);
+const editing = computed(() => Boolean(props.order?.id));
+const fields = computed(() => (editing.value ? orderEditFields : orderCreateFields));
 
-function startOrder() {
-  const user = userStore.userInfo;
-  draft.value = {
-    registration_date: new Intl.DateTimeFormat('sv-SE', {
-      timeZone: 'Asia/Shanghai',
-    }).format(new Date()),
-    ordered_by: user?.realName || user?.username || '',
-  };
+function startForm() {
+  if (props.order?.id) {
+    draft.value = {
+      plasmid_status: props.order.plasmid_status || PLASMID_STATUS_EMPTY_LABEL,
+      infection_date: props.order.infection_date || '',
+      basal_cell: props.order.basal_cell || '',
+      experiment_status: props.order.experiment_status || '',
+      remarks: props.order.remarks || '',
+    };
+  } else {
+    const user = userStore.userInfo;
+    draft.value = {
+      registration_date: new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Asia/Shanghai',
+      }).format(new Date()),
+      ordered_by: user?.realName || user?.username || '',
+    };
+  }
   form.value?.clearValidate();
 }
 
@@ -43,12 +63,23 @@ async function submit() {
   try {
     const valid = await form.value.validate().catch(() => false);
     if (!valid) return;
-    await createCellLineOrder(draft.value);
+    if (editing.value && props.order?.id) {
+      await updateCellLineOrder(props.order.id, {
+        plasmid_status: plasmidStatusStoredValue(draft.value.plasmid_status) || null,
+        infection_date: draft.value.infection_date || null,
+        basal_cell: draft.value.basal_cell || null,
+        experiment_status: draft.value.experiment_status || null,
+        remarks: draft.value.remarks || null,
+      });
+      ElMessage.success('已保存');
+    } else {
+      await createCellLineOrder(draft.value);
+      ElMessage.success('已下单');
+    }
     visible.value = false;
-    ElMessage.success('已下单');
-    emit('created');
+    emit('saved');
   } catch (error) {
-    notifyApiError(error, { fallback: '下单失败，请重试' });
+    notifyApiError(error, { fallback: editing.value ? '保存失败，请重试' : '下单失败，请重试' });
   } finally {
     saving.value = false;
   }
@@ -58,14 +89,14 @@ async function submit() {
 <template>
   <ElDialog
     v-model="visible"
-    title="细胞下单"
+    :title="editing ? '编辑' : '细胞下单'"
     width="min(920px, 94vw)"
     align-center
     destroy-on-close
     :close-on-click-modal="false"
     :close-on-press-escape="!saving"
     :show-close="!saving"
-    @open="startOrder"
+    @open="startForm"
   >
     <ElForm
       ref="form"
@@ -76,7 +107,7 @@ async function submit() {
       scroll-to-error
       @submit.prevent="submit"
     >
-      <template v-for="field in orderFields" :key="field.key">
+      <template v-for="field in fields" :key="field.key">
         <ElFormItem
           :label="field.label"
           :prop="field.key"
@@ -101,6 +132,19 @@ async function submit() {
             value-format="YYYY-MM-DD"
             :placeholder="`请选择${field.label}`"
           />
+          <ElSelect
+            v-else-if="field.type === 'select'"
+            v-model="draft[field.key]"
+            clearable
+            :placeholder="`请选择${field.label}`"
+          >
+            <ElOption
+              v-for="item in field.options"
+              :key="item"
+              :label="item"
+              :value="item"
+            />
+          </ElSelect>
           <ElInput
             v-else
             v-model="draft[field.key]"
@@ -118,7 +162,7 @@ async function submit() {
     </ElForm>
     <template #footer>
       <ElButton :disabled="saving" @click="visible = false">取消</ElButton>
-      <ElButton type="primary" :loading="saving" @click="submit">确认下单</ElButton>
+      <ElButton type="primary" :loading="saving" @click="submit">{{ editing ? '保存' : '确认下单' }}</ElButton>
     </template>
   </ElDialog>
 </template>
@@ -133,7 +177,8 @@ async function submit() {
   overflow-y: auto;
 }
 
-.order-form :deep(.el-date-editor) {
+.order-form :deep(.el-date-editor),
+.order-form :deep(.el-select) {
   width: 100%;
 }
 

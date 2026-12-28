@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from core.errors import NotFoundError
 from models.cell_line import CellLineOrder
 from models.system import SysUser
 from modules.auth.dependencies import actor_name
@@ -26,18 +27,30 @@ KEYWORD_COLUMNS = (
     CellLineOrder.project_no,
     CellLineOrder.target,
     CellLineOrder.ordered_by,
-    CellLineOrder.category,
     CellLineOrder.cell_name,
     CellLineOrder.plasmid_name,
     CellLineOrder.test_requirements,
+    CellLineOrder.basal_cell,
+    CellLineOrder.experiment_status,
     CellLineOrder.remarks,
 )
 TEXT_FILTER_COLUMNS = {
     "project_no": CellLineOrder.project_no,
     "target": CellLineOrder.target,
     "ordered_by": CellLineOrder.ordered_by,
-    "category": CellLineOrder.category,
 }
+SELECT_OPTIONS = {
+    "plasmid_status": ("质粒大提中", "质粒大提完成"),
+    "basal_cell": ("CHO-S", "SHO-K1", "KOP293"),
+    "experiment_status": ("实验开始", "实验中止", "实验完成"),
+}
+CREATE_KEYS = (
+    "target", "registration_date", "project_no", "ordered_by",
+    "cell_name", "quantity", "plasmid_name", "test_requirements",
+)
+EDIT_KEYS = (
+    "plasmid_status", "infection_date", "basal_cell", "experiment_status", "remarks",
+)
 
 
 def _serialize(order: CellLineOrder) -> dict:
@@ -132,22 +145,56 @@ def get_column_values(db: Session, data: dict[str, Any] | None) -> dict:
     )
 
 
-def create_order(db: Session, data: dict, user: SysUser) -> dict:
-    """下单人可代填，创建人只取当前登录账号。"""
+def _clean_values(data: dict, keys: tuple[str, ...]) -> dict:
     values = {}
-    for key, field in FIELDS.items():
+    for key in keys:
+        field = FIELDS[key]
         raw = data.get(key)
         if raw is not None and not isinstance(raw, str):
             raise ValueError(f"{field.label}格式不正确")
         values[key] = clean_field(field, raw, keep_breaks=key in {"test_requirements", "remarks"})
-    for key in ("project_no", "required_date", "test_requirements"):
-        if not values[key]:
-            raise ValueError(f"{FIELDS[key].label}不能为空")
+    for key, options in SELECT_OPTIONS.items():
+        if key in values and values[key] and values[key] not in options:
+            raise ValueError(f"{FIELDS[key].label}不在可选范围内")
+    return values
+
+
+def create_order(db: Session, data: dict, user: SysUser) -> dict:
+    """下单只写检测需求及以前的列；下单人可代填，创建人只取当前登录账号。"""
+    values = _clean_values(data, CREATE_KEYS)
     values["registration_date"] = values["registration_date"] or today_local()
     values["ordered_by"] = values["ordered_by"] or actor_name(user)
+    for key in (
+        "target", "ordered_by", "cell_name", "quantity", "plasmid_name",
+        "project_no",
+    ):
+        if not values[key]:
+            raise ValueError(f"{FIELDS[key].label}不能为空")
     order = CellLineOrder(**values, created_by=user.id)
     db.add(order)
     db.flush()
     result = _serialize(order)
     db.commit()
     return result
+
+
+def update_order(db: Session, order_id: int, data: dict) -> dict:
+    """编辑只补质粒状态及以后的列。"""
+    order = db.get(CellLineOrder, order_id)
+    if order is None:
+        raise NotFoundError("订单不存在")
+    values = _clean_values(data, tuple(key for key in EDIT_KEYS if key in data))
+    for key, value in values.items():
+        setattr(order, key, value)
+    db.commit()
+    return _serialize(order)
+
+
+def delete_order(db: Session, order_id: int) -> dict:
+    """删除一条细胞下单记录。"""
+    order = db.get(CellLineOrder, order_id)
+    if order is None:
+        raise NotFoundError("订单不存在")
+    db.delete(order)
+    db.commit()
+    return {"id": order_id}

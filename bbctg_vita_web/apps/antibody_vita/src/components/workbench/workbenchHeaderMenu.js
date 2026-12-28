@@ -226,7 +226,7 @@ export default {
         if (!top?.viaHeader) continue
         const label = this.headerMenuLabel(key)
         fields.push({
-          key, label, kind: top.kind,
+          key, label, kind: top.kind, options: top.options,
           value: this.listQuery[top.query] ?? '',
           ...this.headerTop(key, label),
         })
@@ -383,7 +383,10 @@ export default {
       const state = this.headerFilters[key]
       if (!state) return ''
       const parts = []
-      if (state.values) parts.push(state.values.length === 1 ? (state.values[0] || '(空白)') : `选 ${state.values.length} 项`)
+      if (state.values) {
+        const blankLabel = this.headerMenuColumns?.[key]?.blankLabel || '(空白)'
+        parts.push(state.values.length === 1 ? (state.values[0] || blankLabel) : `选 ${state.values.length} 项`)
+      }
       if (state.include?.length) parts.push(`含 ${state.include.join('、')}`)
       if (state.exclude?.length) parts.push(`排除 ${state.exclude.length} 项`)
       if (state.condition?.op) {

@@ -420,7 +420,7 @@ export default {
         }
       }
       for (const item of blanks) {
-        rows.push({ id: 'v:', value: '', label: BLANK_LABEL, count: item.count })
+        rows.push({ id: 'v:', value: '', label: this.column?.blankLabel || BLANK_LABEL, count: item.count })
       }
       return rows
     },
@@ -466,7 +466,7 @@ export default {
   },
   methods: {
     labelOf(value) {
-      return value === '' ? BLANK_LABEL : String(value)
+      return value === '' ? (this.column?.blankLabel || BLANK_LABEL) : String(value)
     },
     isSessionActive(columnKey) {
       return !this.unmounted && this.visible && this.column?.key === columnKey

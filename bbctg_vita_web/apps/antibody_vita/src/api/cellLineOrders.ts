@@ -2,6 +2,8 @@ import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
 export const CELL_LINE_ORDER_PAGE = 'cell_line.page.order';
 export const CELL_LINE_ORDER_CREATE = 'cell_line.order.create';
+export const CELL_LINE_ORDER_DELETE = 'cell_line.order.delete';
+export const CELL_LINE_ORDER_EDIT = 'cell_line.order.edit';
 
 export interface CellLineOrder {
   id: number;
@@ -10,16 +12,18 @@ export interface CellLineOrder {
   project_no: string;
   ordered_by: string;
   category: null | string;
-  required_date: string;
+  required_date: null | string;
   cell_name: null | string;
   quantity: null | string;
   plasmid_name: null | string;
-  test_requirements: string;
+  test_requirements: null | string;
   plasmid_status: null | string;
   system_1: null | string;
   system_2: null | string;
   system_3: null | string;
   infection_date: null | string;
+  basal_cell: null | string;
+  experiment_status: null | string;
   remarks: null | string;
 }
 
@@ -59,4 +63,12 @@ export function fetchCellLineOrderColumnValues(payload: Record<string, unknown>)
 
 export function createCellLineOrder(data: CellLineOrderDraft) {
   return requestClient.post<CellLineOrder>(path, data, skipGlobalErrorHandler);
+}
+
+export function updateCellLineOrder(id: number, data: CellLineOrderDraft) {
+  return requestClient.post<CellLineOrder>(`${path}/${id}/update`, data, skipGlobalErrorHandler);
+}
+
+export function deleteCellLineOrder(id: number) {
+  return requestClient.post<{ id: number }>(`${path}/${id}/delete`, {}, skipGlobalErrorHandler);
 }

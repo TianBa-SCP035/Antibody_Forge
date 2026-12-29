@@ -13,26 +13,20 @@ const visible = ref(false)
 const saving = ref(false)
 const draft = ref({})
 let currentRow
+const ownerOptions = [
+  '李紫燕', '徐佳乐', '都璐珩', '黄志诚', '王磊', '李天懿',
+  '刘盼盼', '申钰', '谢名姣', '赵翊彤', '杨芯怡',
+]
 const fields = [
-  {
-    key: 'experiment_owner',
-    label: '实验负责人',
-    options: [
-      '李紫燕', '徐佳乐', '都璐珩', '黄志诚', '王磊', '李天懿',
-      '刘盼盼', '申钰', '谢名姣', '赵翊彤', '杨芯怡',
-    ],
-    filterable: true,
-  },
-  { key: 'experimenter', label: '实验人员' },
+  { key: 'experiment_owner', label: '实验负责人', options: ownerOptions, filterable: true, multiple: true },
+  { key: 'experimenter', label: '实验人员', options: ownerOptions, filterable: true, multiple: true },
   { key: 'notebook_no', label: '记录本号', maxlength: 128 },
-  { key: 'instrument', label: '使用仪器', maxlength: 128 },
   {
     key: 'experiment_project_category',
     label: '实验项目分类',
     options: ['T200', '8K', 'Fortebio', 'Carterra', '体外活性', 'Gator'],
     filterable: true,
   },
-  { key: 'experiment_progress', label: '实验进度', options: ['未开始', '进行中', '已完成', '已暂停', '已终止'] },
 ]
 
 const duration = computed(() => {
@@ -47,7 +41,9 @@ function open(row) {
   const [startDate, startTime] = (row.started_at || '').split(/[ T]/)
   const [endDate, endTime] = (row.ended_at || '').split(/[ T]/)
   draft.value = {
-    ...Object.fromEntries(fields.map(({ key }) => [key, row[key] ?? ''])),
+    ...Object.fromEntries(fields.map(({ key, multiple }) => [
+      key, multiple ? (row[key] ?? '').split('、').filter(Boolean) : row[key] ?? '',
+    ])),
     startDate, startTime: startTime?.slice(0, 5),
     endDate, endTime: endTime?.slice(0, 5),
     repeat: row.repeat ?? false,
@@ -72,7 +68,9 @@ async function confirm() {
     const saved = await saveAffinitySchedule({
       id: currentRow.id,
       version: currentRow.version,
-      ...Object.fromEntries(fields.map(({ key }) => [key, values[key] || null])),
+      ...Object.fromEntries(fields.map(({ key, multiple }) => [
+        key, (multiple ? values[key].join('、') : values[key]) || null,
+      ])),
       remark: values.remark || null,
       repeat: values.repeat,
       started_at: startDate ? `${startDate} ${startTime}` : null,
@@ -120,11 +118,14 @@ defineExpose({ open })
           v-if="field.options"
           v-model="draft[field.key]"
           :filterable="field.filterable"
+          :multiple="field.multiple"
+          :collapse-tags="field.multiple"
+          :collapse-tags-tooltip="field.multiple"
           placeholder="请选择"
           no-data-text="暂无可选项"
           clearable
         >
-          <ElOption v-if="field.options.length" label="请选择" value="" />
+          <ElOption v-if="!field.multiple && field.options.length" label="请选择" value="" />
           <ElOption v-for="option in field.options" :key="option" :label="option" :value="option" />
         </ElSelect>
         <ElInput v-else v-model="draft[field.key]" :maxlength="field.maxlength || 255" />

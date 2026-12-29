@@ -1,4 +1,4 @@
-"""亲和力检测：订单、排班及订单附件与实验结果。"""
+"""亲和力检测：订单、排班、订单附件、实验结果与原始数据。"""
 
 import re
 import secrets
@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 import requests
 from fastapi import UploadFile
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, literal, select
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -17,17 +17,17 @@ from models.discovery import DiscoveryAffinityDetection as Order, DiscoveryAffin
 from utils.pagination import paginate_select
 from utils.uploads import contained_path, read_limited, upload_filename
 
-DOCUMENT_EXTENSIONS = {
-    ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz",
-    ".xls", ".xlsx", ".xlsm", ".xlsb", ".doc", ".docx", ".docm",
-}
+RESULT_EXTENSIONS = {".zip", ".xls", ".xlsx", ".xlsm", ".xlsb", ".doc", ".docx", ".docm"}
+DOCUMENT_EXTENSIONS = RESULT_EXTENSIONS | {".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz"}
 EXTENSIONS = DOCUMENT_EXTENSIONS | {
     ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".avif",
 }
 EXTERNAL_ORDER_EXTENSIONS = DOCUMENT_EXTENSIONS | {".pdf"}
+FILE_FIELDS = {"order": "order_attachments", "result": "experiment_result", "raw": "raw_data"}
+RESULT_LABELS = {"result": "实验结果", "raw": "原始数据"}
 MAX_FILES = 20
 MAX_OSS_PATH = 2048
-LOCAL_STORAGE = re.compile(r"^\d+/(?:order|result)/[0-9a-f]{32}\.[A-Za-z0-9]+$")
+LOCAL_STORAGE = re.compile(r"^\d+/(?:order|result|raw)/[0-9a-f]{32}\.[A-Za-z0-9]+$")
 
 
 def _serialize(db: Session, rows: list[Order]) -> list[dict]:
@@ -43,14 +43,16 @@ def _serialize(db: Session, rows: list[Order]) -> list[dict]:
         if row.started_at and row.ended_at:
             hours = (row.ended_at - row.started_at).total_seconds() / 3600
             item["estimated_duration"] = f"{hours:.2f}".rstrip("0").rstrip(".") + " h"
-        item.update(order_attachments=[], experiment_result=[])
+        item.update({key: [] for key in FILE_FIELDS.values()})
         items[row.id] = item
     if items:
         files = db.scalars(select(Attachment).where(
             Attachment.detection_id.in_(list(items)), Attachment.removed_at.is_(None)
         ).order_by(Attachment.id))
         for file in files:
-            key = "order_attachments" if file.kind == "order" else "experiment_result"
+            key = FILE_FIELDS.get(file.kind)
+            if key is None:
+                continue
             items[file.detection_id][key].append({
                 "id": file.id, "name": file.original_name, "size": file.byte_size, "uploaded_by": file.uploaded_by,
             })
@@ -66,16 +68,10 @@ def list_rows(db: Session, query: dict) -> dict:
         value = (query.get(field) or "").strip()
         if value:
             conditions.append(getattr(Order, field).contains(value))
-    progress = (query.get("experiment_progress") or "").strip()
-    if progress == "未排班":
-        conditions.append(
-            or_(Order.experiment_progress.is_(None), Order.experiment_progress == "", Order.experiment_progress == "未排班")
-        )
-    elif progress:
-        conditions.append(Order.experiment_progress == progress)
     owner = (query.get("experiment_owner") or "").strip()
     if owner:
-        conditions.append(Order.experiment_owner == owner)
+        owner_list = literal("、") + Order.experiment_owner + literal("、")
+        conditions.append(owner_list.contains(f"、{owner}、", autoescape=True))
     start = query.get("ordered_at_start")
     end = query.get("ordered_at_end")
     if start and end and end < start:
@@ -127,33 +123,34 @@ def _file_path(relative: str) -> Path:
 
 
 def _commit_files(
-    db: Session, row: Order, kind: str, files: list[UploadFile], actor: str, *, external_order: bool = False,
+    db: Session, row: Order, groups: dict[str, list[UploadFile]], actor: str,
 ) -> dict:
     """同一次确认只提交一次，任一文件失败则回滚并清理本次新文件。"""
     written = []
-    extensions = EXTERNAL_ORDER_EXTENSIONS if external_order else EXTENSIONS
     try:
         db.flush()
-        for upload in files:
-            name = upload_filename(upload.filename)
-            suffix = Path(name).suffix.lower()
-            if suffix not in extensions or any(ord(char) < 32 for char in name):
-                if external_order:
-                    raise ValueError("外部订单附件仅支持压缩包、Excel、Word 和 PDF 文件")
-                raise ValueError("仅支持压缩包、图片、Excel 和 Word 文件")
-            content = read_limited(upload, min(get_settings().upload_max_bytes, 50 * 1024 * 1024), label=name)
-            if not content:
-                raise ValueError(f"文件不能为空：{name}")
-            relative = f"{row.id}/{kind}/{secrets.token_hex(16)}{suffix}"
-            path = _file_path(relative)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as stream:
-                written.append(path)
-                stream.write(content)
-            db.add(Attachment(
-                detection_id=row.id, kind=kind, original_name=name, storage_path=relative,
-                byte_size=len(content), uploaded_by=actor,
-            ))
+        for kind, files in groups.items():
+            extensions = RESULT_EXTENSIONS if kind in RESULT_LABELS else EXTENSIONS
+            for upload in files:
+                name = upload_filename(upload.filename)
+                suffix = Path(name).suffix.lower()
+                if suffix not in extensions or any(ord(char) < 32 for char in name):
+                    if kind in RESULT_LABELS:
+                        raise ValueError(f"{RESULT_LABELS[kind]}仅支持 ZIP、Excel 和 Word 文件")
+                    raise ValueError("仅支持压缩包、图片、Excel 和 Word 文件")
+                content = read_limited(upload, min(get_settings().upload_max_bytes, 50 * 1024 * 1024), label=name)
+                if not content:
+                    raise ValueError(f"文件不能为空：{name}")
+                relative = f"{row.id}/{kind}/{secrets.token_hex(16)}{suffix}"
+                path = _file_path(relative)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("xb") as stream:
+                    written.append(path)
+                    stream.write(content)
+                db.add(Attachment(
+                    detection_id=row.id, kind=kind, original_name=name, storage_path=relative,
+                    byte_size=len(content), uploaded_by=actor,
+                ))
         db.flush()
         item = _serialize(db, [row])[0]
         db.commit()
@@ -257,7 +254,7 @@ def create_order(
     db.add(row)
     if external_order:
         return _commit_oss_paths(db, row, files, actor)
-    return _commit_files(db, row, "order", files, actor)
+    return _commit_files(db, row, {"order": files}, actor)
 
 
 def receive_external(
@@ -306,23 +303,28 @@ def receive_external(
 
 
 def save_results(
-    db: Session, row_id: int, version: int, remove_ids: list[int], files: list[UploadFile], actor: str
+    db: Session, row_id: int, version: int, remove_ids: list[int], files: list[UploadFile],
+    raw_files: list[UploadFile], actor: str,
 ) -> dict:
-    """只允许移除当前记录的现有结果，不影响订单附件或其他行。"""
+    """一次保存两类文件，只允许移除当前记录的实验结果或原始数据。"""
     row = _lock_order(db, row_id, version)
-    if not files and not remove_ids:
+    if not files and not raw_files and not remove_ids:
         raise ValueError("请先选择或移除文件")
     existing = {file.id: file for file in db.scalars(select(Attachment).where(
-        Attachment.detection_id == row.id, Attachment.kind == "result", Attachment.removed_at.is_(None)
+        Attachment.detection_id == row.id, Attachment.kind.in_(tuple(RESULT_LABELS)), Attachment.removed_at.is_(None)
     ).with_for_update())}
-    if len(set(remove_ids)) != len(remove_ids) or not set(remove_ids).issubset(existing):
-        raise ConflictError("实验结果文件不属于当前记录或已移除")
-    if len(existing) - len(remove_ids) + len(files) > MAX_FILES:
-        raise ValueError("每条记录最多保留 20 个实验结果文件")
+    removed = set(remove_ids)
+    if len(removed) != len(remove_ids) or not removed.issubset(existing):
+        raise ConflictError("文件不属于当前记录的实验结果或原始数据，或已移除")
+    groups = {"result": files, "raw": raw_files}
+    for kind, uploads in groups.items():
+        kept = sum(file.kind == kind and file_id not in removed for file_id, file in existing.items())
+        if kept + len(uploads) > MAX_FILES:
+            raise ValueError(f"每条记录最多保留 {MAX_FILES} 个{RESULT_LABELS[kind]}文件")
     for file_id in remove_ids:
         existing[file_id].removed_at = datetime.now()
     row.version += 1
-    return _commit_files(db, row, "result", files, actor)
+    return _commit_files(db, row, groups, actor)
 
 
 def file_download(db: Session, file_id: int) -> tuple[Path | bytes, str]:

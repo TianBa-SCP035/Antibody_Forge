@@ -77,10 +77,10 @@ class AffinityTests(DbTestCase):
         received._content = json.dumps({"code": 0, "data": row}, ensure_ascii=False).encode()
         return received
 
-    def results(self, row, files=(), remove=()):
+    def results(self, row, files=(), remove=(), raw_files=()):
         return self.client.post(BASE + "/results", data={
             "id": row["id"], "version": row["version"], "remove_ids": list(remove),
-        }, files=[("files", f) for f in files])
+        }, files=[("files", f) for f in files] + [("raw_files", f) for f in raw_files])
 
     def file_item(self, item):
         if isinstance(item, dict):
@@ -114,6 +114,14 @@ class AffinityTests(DbTestCase):
         properties = content["application/json"]["schema"]["properties"]
         self.assertEqual(properties["data"]["type"], "object")
         self.assertEqual(properties["files"]["anyOf"][1]["items"]["required"], ["fileName", "filePath"])
+
+    def test_experiment_progress_is_not_an_affinity_field(self):
+        openapi = self.client.app.openapi()
+        for endpoint in ("/list", "/schedule"):
+            schema = openapi["paths"][BASE + endpoint]["post"]["requestBody"]["content"]["application/json"]["schema"]
+            properties = openapi["components"]["schemas"][schema["$ref"].rsplit("/", 1)[-1]]["properties"]
+            self.assertNotIn("experiment_progress", properties)
+        self.assertNotIn("experiment_progress", DiscoveryAffinityDetection.__table__.columns)
 
     def test_receive_token_still_validates_requests_and_keeps_page_routes_private(self):
         self.client.app.dependency_overrides.pop(get_user_context)
@@ -211,7 +219,7 @@ class AffinityTests(DbTestCase):
         self.assertEqual(first.status_code, 200, first.text)
         order_id = first.json()["data"]["id"]
         row = self.db.get(DiscoveryAffinityDetection, order_id)
-        row.experiment_progress = "进行中"
+        row.experimenter = "排班人员"
         row.remark = "已排班"
         self.db.commit()
         old_file_id = self.db.query(DiscoveryAffinityFile).one().id
@@ -228,7 +236,7 @@ class AffinityTests(DbTestCase):
         self.assertEqual(self.db.query(DiscoveryAffinityDetection).count(), 1)
         row = self.db.get(DiscoveryAffinityDetection, order_id)
         self.assertEqual((row.target_name, row.pm, row.created_by), ("新靶点", "原PM", "原创建人"))
-        self.assertEqual((row.experiment_progress, row.remark), ("进行中", "已排班"))
+        self.assertEqual((row.experimenter, row.remark), ("排班人员", "已排班"))
         self.assertEqual(row.version, 2)
         files = self.db.query(DiscoveryAffinityFile).order_by(DiscoveryAffinityFile.id).all()
         self.assertEqual(len(files), 2)
@@ -314,6 +322,7 @@ class AffinityTests(DbTestCase):
         self.assertEqual(self.client.post(BASE + "/create", data={"data": "{}"}).status_code, 403)
         self.assertEqual(self.client.post(BASE + "/schedule", json={}).status_code, 403)
         self.assertEqual(self.results({"id": 1, "version": 1}).status_code, 403)
+        self.assertEqual(self.results({"id": 1, "version": 1}, raw_files=[("原始.zip", b"x")]).status_code, 403)
         self.user.permissions.append(CREATE)
         closed = self.client.post(BASE + "/create", data={"data": json.dumps({"target_name": "示例"})})
         self.assertEqual(closed.status_code, 403)
@@ -329,14 +338,14 @@ class AffinityTests(DbTestCase):
 
     @mock_download_drm
     def test_schedule_upload_reload_download_and_remove(self):
-        response = self.create(files=["订单.docx"])
+        response = self.create(files=["订单.docx"], instrument="原仪器")
         self.assertEqual(response.status_code, 200, response.text)
         row = response.json()["data"]
         order = row["order_attachments"][0]
         schedule = dict(
             id=row["id"], version=row["version"], started_at="2026-12-18 23:30", ended_at="2026-12-19 01:00",
-            experiment_owner="李紫燕", experiment_progress="未开始", experimenter="测试人员",
-            notebook_no="NB-排班", instrument="仪器一",
+            experiment_owner="李紫燕", experimenter="测试人员",
+            notebook_no="NB-排班",
             experiment_project_category="8K", repeat=True, remark="备注",
         )
         for invalid in ({"ended_at": None}, {"ended_at": "2026-12-17 09:00"}, {"experiment_progress": "未知"}):
@@ -345,8 +354,12 @@ class AffinityTests(DbTestCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(self.client.post(BASE + "/schedule", json=schedule).status_code, 409)
         row = saved.json()["data"]
+        self.assertNotIn("experiment_progress", row)
         self.assertEqual(self.results(row, remove=[order["id"]]).status_code, 409)
-        uploaded = self.results(row, [("结果.zip", b"a"), ("结果.zip", b"b"), ("记录.xlsx", b"c"), ("图片.PNG", b"d")])
+        uploaded = self.results(
+            row, [("结果.zip", b"a"), ("结果.zip", b"b"), ("记录.xlsx", b"c"), ("报告.DOCX", b"d")],
+            raw_files=[("原始.xls", b"excel"), ("原始.zip", b"zip")],
+        )
         self.assertEqual(uploaded.status_code, 200, uploaded.text)
         self.assertEqual(self.results(row, [("旧.doc", b"x")]).status_code, 409)
         row = self.client.post(BASE + "/list", json={}).json()["data"]["items"][0]
@@ -354,41 +367,121 @@ class AffinityTests(DbTestCase):
         self.assertEqual(row["estimated_duration"], "1.5 h")
         self.assertTrue(row["repeat"])
         self.assertEqual(row["remark"], "备注")
-        self.assertEqual((row["notebook_no"], row["instrument"]), ("NB-排班", "仪器一"))
+        self.assertEqual((row["notebook_no"], row["instrument"]), ("NB-排班", "原仪器"))
         self.assertEqual(row["order_attachments"], [order])
         files = row["experiment_result"]
         self.assertEqual(len(files), 4)
         self.assertNotIn("storage_path", files[0])
+        raw_files = row["raw_data"]
+        self.assertEqual([file["name"] for file in raw_files], ["原始.xls", "原始.zip"])
+        self.assertNotIn("storage_path", raw_files[0])
+        raw_url = BASE + "/files/" + str(raw_files[0]["id"])
+        self.assertEqual(unpack_download(self.client.get(raw_url).content), b"excel")
         url = BASE + "/files/" + str(files[1]["id"])
         self.assertEqual(unpack_download(self.client.get(url).content), b"b")
         other = self.create().json()["data"]
         self.assertEqual(self.results(other, remove=[files[1]["id"]]).status_code, 409)
-        changed = self.results(row, [("新.doc", b"new")], [files[1]["id"]]).json()["data"]
+        self.assertEqual(self.results(other, remove=[raw_files[0]["id"]]).status_code, 409)
+        changed = self.results(
+            row, [("新.doc", b"new")], [files[1]["id"], raw_files[0]["id"]], [("新原始.doc", b"raw")],
+        ).json()["data"]
         self.assertEqual(len(changed["experiment_result"]), 4)
+        self.assertEqual([file["name"] for file in changed["raw_data"]], ["原始.zip", "新原始.doc"])
         self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(raw_url).status_code, 404)
         cleared = self.results(changed, remove=[f["id"] for f in changed["experiment_result"]])
         self.assertEqual(cleared.json()["data"]["experiment_result"], [])
+        self.assertEqual(cleared.json()["data"]["raw_data"], changed["raw_data"])
+
+    @mock_download_drm
+    def test_raw_only_upload_preserves_legacy_result(self):
+        row = self.create().json()["data"]
+        relative = f"{row['id']}/result/{'a' * 32}.png"
+        path = service._file_path(relative)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"image")
+        legacy = DiscoveryAffinityFile(
+            detection_id=row["id"], kind="result", original_name="旧图片.png", storage_path=relative,
+            byte_size=5, uploaded_by="测试用户",
+        )
+        self.db.add(legacy)
+        self.db.commit()
+        response = self.results(row, raw_files=[("采集记录.docx", b"raw")])
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = response.json()["data"]
+        self.assertEqual([file["name"] for file in saved["raw_data"]], ["采集记录.docx"])
+        self.assertEqual([file["id"] for file in saved["experiment_result"]], [legacy.id])
+        self.assertEqual(unpack_download(self.client.get(f"{BASE}/files/{legacy.id}").content), b"image")
 
     def test_invalid_batch_rolls_back_new_files_and_removals(self):
         row = self.create().json()["data"]
-        row = self.results(row, [("原件.doc", b"file")]).json()["data"]
-        for invalid in [("a.xlsx.exe", b"x"), ("空.zip", b""), ("过大.doc", b"a" * 17)]:
-            response = self.results(row, [("ok.png", b"x"), invalid], [row["experiment_result"][0]["id"]])
-            self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(self.results(row, [("a.png", b"x")] * 20).status_code, 422)
+        row = self.results(row, [("原件.doc", b"file")], raw_files=[("原始.zip", b"file")]).json()["data"]
+        remove = [row["experiment_result"][0]["id"], row["raw_data"][0]["id"]]
+        for invalid in [("a.xlsx.exe", b"x"), ("空.zip", b""), ("过大.doc", b"a" * 17), ("图片.png", b"x")]:
+            with self.subTest(invalid=invalid):
+                response = self.results(row, [("结果.docx", b"x")], remove, [("原始.xls", b"x"), invalid])
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.results(row, [("图片.png", b"x")]).status_code, 422)
         self.assertEqual(self.client.post(BASE + "/list", json={}).json()["data"]["items"], [row])
-        self.assertEqual(len([p for p in self.root.rglob("*") if p.is_file()]), 1)
+        self.assertEqual(len([p for p in self.root.rglob("*") if p.is_file()]), 2)
+
+    def test_result_and_raw_counts_are_limited_separately(self):
+        row = self.create().json()["data"]
+        results = [("结果.zip", b"x")] * 20
+        raw_files = [("原始.xls", b"x")] * 20
+        self.assertEqual(self.results(row, results, raw_files=raw_files + raw_files[:1]).status_code, 422)
+        self.assertEqual(self.results(row, results + results[:1], raw_files=raw_files).status_code, 422)
+        uploaded = self.results(row, results, raw_files=raw_files)
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        saved = uploaded.json()["data"]
+        self.assertEqual((len(saved["experiment_result"]), len(saved["raw_data"])), (20, 20))
+        removed = saved["experiment_result"][0]["id"]
+        self.assertEqual(self.results(saved, remove=[removed], raw_files=raw_files[:1]).status_code, 422)
+        self.assertEqual(self.results(saved, results[:1], [removed]).status_code, 200)
+
+    def test_schedule_saves_multiple_people_and_filters_by_each_name(self):
+        row = self.create().json()["data"]
+        other = self.create().json()["data"]
+        schedule = {
+            "id": row["id"], "version": row["version"], "started_at": None, "ended_at": None,
+            "experiment_owner": "李紫燕、 王磊 、申钰、王磊", "experimenter": "都璐珩、杨芯怡",
+            "experiment_project_category": "T200", "repeat": False, "remark": None,
+        }
+        invalid = self.client.post(BASE + "/schedule", json=schedule | {"experiment_owner": "李紫燕、名单外"})
+        self.assertEqual(invalid.status_code, 422, invalid.text)
+        response = self.client.post(BASE + "/schedule", json=schedule)
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = response.json()["data"]
+        self.assertEqual(saved["experiment_owner"], "李紫燕、王磊、申钰")
+        self.assertEqual(saved["experimenter"], "都璐珩、杨芯怡")
+        for field in ("experiment_owner", "experimenter"):
+            for name in saved[field].split("、"):
+                with self.subTest(field=field, name=name):
+                    page = self.client.post(BASE + "/list", json={field: name}).json()["data"]
+                    self.assertEqual([item["id"] for item in page["items"]], [row["id"]])
+        for partial in ("王", "%"):
+            page = self.client.post(BASE + "/list", json={"experiment_owner": partial}).json()["data"]
+            self.assertEqual(page["items"], [])
+        cleared = self.client.post(BASE + "/schedule", json=schedule | {
+            "version": saved["version"], "experiment_owner": None, "experimenter": None,
+        })
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertIsNone(cleared.json()["data"]["experiment_owner"])
+        self.assertIsNone(cleared.json()["data"]["experimenter"])
+        page = self.client.post(BASE + "/list", json={}).json()["data"]
+        self.assertEqual([item["id"] for item in page["items"]], [other["id"], row["id"]])
 
     def test_list_filters_and_ordered_at_range(self):
         first = self.create(
             target_name="PD-1", experiment_type="SPR", project_level="A", project_status="待排班",
             pm="张三", notebook_no="NB-101", ordered_at="2026-12-18 10:00:00",
         ).json()["data"]
-        self.client.post(BASE + "/schedule", json={
+        scheduled = self.client.post(BASE + "/schedule", json={
             "id": first["id"], "version": first["version"], "started_at": None, "ended_at": None,
-            "experiment_owner": "李紫燕", "experimenter": "甲同学", "experiment_progress": "进行中",
+            "experiment_owner": "李紫燕", "experimenter": "甲同学",
             "experiment_project_category": "T200", "repeat": False, "remark": None,
         })
+        self.assertEqual(scheduled.status_code, 200, scheduled.text)
         self.user.display_name = "其他人"
         second = self.create(
             target_name="CD47", experiment_type="BLI", project_level="B", project_status="已完成",
@@ -398,7 +491,6 @@ class AffinityTests(DbTestCase):
         for query in (
             {"target_name": "PD"},
             {"experiment_type": "SP"},
-            {"experiment_progress": "进行中"},
             {"project_level": "A"},
             {"project_status": "待排"},
             {"experiment_owner": "李紫燕"},
@@ -412,9 +504,11 @@ class AffinityTests(DbTestCase):
             self.assertEqual(res.status_code, 200, res.text)
             items = res.json()["data"]["items"]
             self.assertEqual([item["id"] for item in items], [first["id"]], query)
-        unscheduled = self.client.post(BASE + "/list", json={"experiment_progress": "未排班"})
-        self.assertEqual(unscheduled.status_code, 200, unscheduled.text)
-        self.assertEqual([item["id"] for item in unscheduled.json()["data"]["items"]], [second["id"]])
+        listed = self.client.post(BASE + "/list", json={})
+        self.assertEqual(listed.status_code, 200, listed.text)
+        items = listed.json()["data"]["items"]
+        self.assertEqual([item["id"] for item in items], [second["id"], first["id"]])
+        self.assertTrue(all("experiment_progress" not in item for item in items))
         bad = self.client.post(BASE + "/list", json={
             "ordered_at_start": "2026-12-20 00:00:00", "ordered_at_end": "2026-12-18 00:00:00",
         })

@@ -167,6 +167,10 @@ repository/
 
 外部下单的 20 个业务字段均选填，包含靶点名称和创建人。仅传附件时可省略 `data`，无附件时可省略 `files` 或传 `[]`。`{"data":{}}` 也会创建订单。缺少 `target_name`、`created_by` 时保留空字符串；缺少 `ordered_at` 时取接收时间。字段约束见 `/openapi.json`。不接受排班、结果、记录 ID 或版本。附件项只允许 `fileName` 和 `filePath` 两个字符串字段，文件名只收压缩包、Excel、Word、PDF，最多 20 个。页面不再提供本地新增。
 
-传入非空 `experiment_project_code` 且库中已有相同编号时，更新该编号下最新一条订单：只改本次传入的订单字段，未传字段保持原值，排班和实验结果不动。有附件传入时替换订单附件；未传或传空数组时保留原附件。没有该编号或未传编号时新建。同一编号若历史上有多条，更新最新一条。
+传入非空 `experiment_project_code` 且库中已有相同编号时，更新该编号下最新一条订单：只改本次传入的订单字段，未传字段保持原值，排班、实验结果和原始数据不动。有附件传入时替换订单附件；未传或传空数组时保留原附件。没有该编号或未传编号时新建。同一编号若历史上有多条，更新最新一条。
 
-订单写入 `discovery_affinity_detection`，附件只把 OSS 路径和原文件名写入 `discovery_affinity_file`，不落本地磁盘。下载订单附件时由后端按保存的路径去 OSS 取文件：完整 `http(s)` 地址直接访问，相对路径或 `oss://` 路径拼到 `AFFINITY_OSS_BASE_URL`。实验结果仍保存在 `repository/uploads/affinity-detection/`。任一附件路径不合法则整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。超时先在亲和力检测页面核对该实验项目编号，不能盲目重发。
+订单写入 `discovery_affinity_detection`，附件只把 OSS 路径和原文件名写入 `discovery_affinity_file`，不落本地磁盘。下载订单附件时由后端按保存的路径去 OSS 取文件：完整 `http(s)` 地址直接访问，相对路径或 `oss://` 路径拼到 `AFFINITY_OSS_BASE_URL`。任一附件路径不合法则整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。超时先在亲和力检测页面核对该实验项目编号，不能盲目重发。
+
+页面排班通过 `POST /api/discovery/affinity-detection/schedule` 保存。`experiment_owner` 和 `experimenter` 仍使用字符串，多人用 `、` 分隔（如 `李紫燕、申钰`），单人值兼容；清空时传 `null`。列表筛选仍传单个人名，可命中包含该人员的记录。
+
+页面上传使用独立接口 `POST /api/discovery/affinity-detection/results`，提交 `multipart/form-data`，含 `id`、`version`、可重复的 `files`（实验结果）、`raw_files`（原始数据）及可选的 `remove_ids`。两类文件共用一次保存，可分别上传或移除。文件元数据沿用 `discovery_affinity_file`，`kind` 分别为 `result`、`raw`；文件保存在 `repository/uploads/affinity-detection/<订单 ID>/result/` 和 `repository/uploads/affinity-detection/<订单 ID>/raw/`。列表分别返回 `experiment_result` 和 `raw_data`，下载共用附件 ID。

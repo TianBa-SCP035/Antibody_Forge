@@ -421,7 +421,6 @@ class DiscoveryAffinityDetection(Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime, comment="结束时间")
     experiment_owner: Mapped[str | None] = mapped_column(String(64), comment="实验负责人")
     experimenter: Mapped[str | None] = mapped_column(String(255), comment="实验员")
-    experiment_progress: Mapped[str | None] = mapped_column(String(32), comment="实验进度")
     experiment_project_category: Mapped[str | None] = mapped_column(String(64), comment="实验项目分类")
     is_repeat: Mapped[bool] = mapped_column(Boolean, server_default=text("0"), comment="是否重复")
     remark: Mapped[str | None] = mapped_column(Text, comment="备注")

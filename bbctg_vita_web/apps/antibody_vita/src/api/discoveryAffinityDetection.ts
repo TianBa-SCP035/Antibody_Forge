@@ -6,17 +6,19 @@ export const AFFINITY_CREATE = 'discovery.affinity_detection.create';
 export const AFFINITY_SCHEDULE = 'discovery.affinity_detection.schedule';
 export const AFFINITY_RESULT = 'discovery.affinity_detection.result';
 
+export const affinityResultExtensions = [
+  '.zip', '.xls', '.xlsx', '.xlsm', '.xlsb', '.doc', '.docx', '.docm',
+];
 export const affinityExtensions = [
-  '.zip', '.rar', '.7z', '.tar', '.gz', '.tgz', '.bz2', '.xz',
+  ...affinityResultExtensions, '.rar', '.7z', '.tar', '.gz', '.tgz', '.bz2', '.xz',
   '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.tif', '.tiff', '.heic', '.avif',
-  '.xls', '.xlsx', '.xlsm', '.xlsb', '.doc', '.docx', '.docm',
 ];
 
-export function validateAffinityFiles(files: File[]) {
+export function validateAffinityFiles(files: File[], extensions = affinityExtensions) {
   if (files.length > 20) return '最多选择 20 个文件';
   for (const file of files) {
     const name = file?.name ?? '';
-    if (name.length > 255 || !affinityExtensions.some(ext => name.length > ext.length && name.toLowerCase().endsWith(ext))) {
+    if (name.length > 255 || !extensions.some(ext => name.length > ext.length && name.toLowerCase().endsWith(ext))) {
       return `文件名过长或格式不支持：${name}`;
     }
     if (!file.size || file.size > 50 * 1024 * 1024) {
@@ -50,12 +52,13 @@ export function saveAffinitySchedule(data: Record<string, unknown>) {
 }
 
 export function saveAffinityResults(
-  row: { id: number; version: number }, files: File[], removeIds: number[],
+  row: { id: number; version: number }, files: File[], removeIds: number[], rawFiles: File[],
 ) {
   const body = new FormData();
   body.append('id', String(row.id));
   body.append('version', String(row.version));
   for (const id of removeIds) body.append('remove_ids', String(id));
+  for (const file of rawFiles) body.append('raw_files', file, file.name);
   return submitFiles('results', body, files);
 }
 

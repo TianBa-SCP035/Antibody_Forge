@@ -21,6 +21,9 @@ from modules.system.audit_routes import audit
 router = APIRouter(dependencies=[require("discovery.page.affinity_detection")])
 receive_router = APIRouter(dependencies=[Depends(require_affinity_caller)])
 RECEIVE_MAX_BYTES = 2 * 1024 * 1024
+EXPERIMENT_OWNERS = {
+    "李紫燕", "徐佳乐", "都璐珩", "黄志诚", "王磊", "李天懿", "刘盼盼", "申钰", "谢名姣", "赵翊彤", "杨芯怡",
+}
 
 
 class ListRequest(BaseModel):
@@ -29,7 +32,6 @@ class ListRequest(BaseModel):
     limit: int = Field(default=20, ge=1, le=200)
     target_name: str | None = Field(default=None, max_length=255)
     experiment_type: str | None = Field(default=None, max_length=128)
-    experiment_progress: str | None = Field(default=None, max_length=32)
     project_level: str | None = Field(default=None, max_length=64)
     project_status: str | None = Field(default=None, max_length=64)
     experiment_owner: str | None = Field(default=None, max_length=64)
@@ -105,16 +107,24 @@ class ScheduleRequest(BaseModel):
     version: PositiveInt
     started_at: NaiveDatetime | None
     ended_at: NaiveDatetime | None
-    experiment_owner: Literal[
-        "李紫燕", "徐佳乐", "都璐珩", "黄志诚", "王磊", "李天懿", "刘盼盼", "申钰", "谢名姣", "赵翊彤", "杨芯怡"
-    ] | None
+    experiment_owner: str | None = Field(max_length=64)
     experimenter: str | None = Field(max_length=255)
     notebook_no: str | None = Field(default=None, max_length=128)
     instrument: str | None = Field(default=None, max_length=128)
-    experiment_progress: Literal["未开始", "进行中", "已完成", "已暂停", "已终止"] | None
     experiment_project_category: Literal["T200", "8K", "Fortebio", "Carterra", "体外活性", "Gator"] | None
     repeat: bool
     remark: str | None = Field(max_length=10000)
+
+    @field_validator("experiment_owner")
+    @classmethod
+    def _validate_experiment_owners(cls, value: str | None) -> str | None:
+        """校验单人或以顿号分隔的多人名单。"""
+        if value is None:
+            return None
+        names = [name.strip() for name in value.split("、")]
+        if any(name not in EXPERIMENT_OWNERS for name in names):
+            raise ValueError("实验负责人必须从名单中选择")
+        return "、".join(dict.fromkeys(names))
 
 
 @router.post("/list")
@@ -195,10 +205,13 @@ def save_results(
     version: int = Form(gt=0),
     remove_ids: list[PositiveInt] | None = Form(None),
     files: list[UploadFile] | None = File(None),
+    raw_files: list[UploadFile] | None = File(None),
     db: Session = Depends(get_db),
     user: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save_results(db, id, version, remove_ids or [], files or [], user.display_name or user.username))
+    return success(service.save_results(
+        db, id, version, remove_ids or [], files or [], raw_files or [], user.display_name or user.username,
+    ))
 
 
 @router.get("/files/{file_id}")

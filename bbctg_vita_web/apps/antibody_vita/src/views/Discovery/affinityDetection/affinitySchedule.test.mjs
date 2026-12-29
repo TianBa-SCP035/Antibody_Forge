@@ -3,8 +3,13 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
+
+const experimenterNames = [
+  '李紫燕', '徐佳乐', '都璐珩', '黄志诚', '王磊', '李天懿',
+  '刘盼盼', '申钰', '谢名姣', '赵翊彤', '杨芯怡',
+]
 
 function component(filename) {
   const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
@@ -18,22 +23,27 @@ function api(post) {
   const source = readFileSync(new URL('../../../api/discoveryAffinityDetection.ts', import.meta.url), 'utf8')
     .replace(/^import .*$/gm, '').replace(/^export /gm, '')
   return runInNewContext(`${stripTypeScriptTypes(source)}
-    ;({ validateAffinityFiles, saveAffinityResults, createAffinityOrder, downloadAffinityFile, listAffinityOrders, saveAffinitySchedule })`, {
+    ;({ affinityResultExtensions, validateAffinityFiles, saveAffinityResults, createAffinityOrder, downloadAffinityFile, listAffinityOrders, saveAffinitySchedule })`, {
     FormData, downloadFile: (...args) => args, requestClient: { post }, skipGlobalErrorHandler: {},
   })
 }
 
-test('主表只显示六列，查看权限即可打开当前行的完整详情', () => {
+test('主表展示订单附件与指定排班字段，详情仍可单独查看', () => {
   const { scriptSetup, template } = component('AffinityDetectionList.vue')
   const script = scriptSetup.content
   const { listColumns, detailSections, detailValue, orderFields } = runInNewContext(`
     ${script.slice(script.indexOf('const columns ='), script.indexOf('function buildQuery'))}
     ;({ listColumns, detailSections, detailValue, orderFields })`)
-  assert.deepEqual(Array.from(listColumns, column => column.label),
-    ['靶点名称', '项目集编号', '实验项目编号', '创建人', '实验类型', '下单时间'])
+  assert.deepEqual(Array.from(listColumns, column => column.prop), [
+    'target_name', 'project_group_code', 'experiment_project_code', 'created_by', 'experiment_type', 'ordered_at',
+    'order_attachments', 'experimenter', 'experiment_project_category', 'started_at', 'ended_at', 'remark',
+  ])
   const table = template.content.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
   assert.match(table, /v-for="column in listColumns"/)
-  assert.doesNotMatch(table, /v-if="canSchedule \|\| canUpload"|downloadResult/)
+  assert.match(table, /column\.prop === 'order_attachments' \? '附件' : column\.label/)
+  assert.match(table, /v-for="file in row.order_attachments"[\s\S]*downloadResult\(file\)[\s\S]*{{ file.name }}/)
+  assert.match(table, /detailValue\(row\[column.prop\]\)/)
+  assert.doesNotMatch(table, /v-if="canSchedule \|\| canUpload"|row\.experiment_result|row\.raw_data/)
   assert.match(table, /@click\.stop="detailRow = row">详情/)
   const dialog = template.content.match(/<ElDialog\b[\s\S]*?<\/ElDialog>/)[0]
   assert.match(dialog, /:model-value="!!detailRow"[\s\S]*section in detailSections[\s\S]*column in section.fields/)
@@ -41,26 +51,78 @@ test('主表只显示六列，查看权限即可打开当前行的完整详情',
   assert.match(dialog, /detailValue\(detailRow\[column.prop\]\)/)
   assert.match(dialog, /@click="detailRow = null">关闭/)
   const props = detailSections.flatMap(section => section.fields.map(field => field.prop))
-  assert.equal(new Set(props).size, 34)
-  for (const prop of ['order_attachments', 'experiment_result', 'repeat', 'remark', 'estimated_duration', 'updated_at']) {
+  assert.equal(new Set(props).size, 33)
+  assert.ok(!props.includes('instrument'))
+  assert.doesNotMatch(script, /experiment_progress/)
+  assert.deepEqual(
+    Array.from(detailSections.filter(section => section.fields.some(field => field.prop === 'notebook_no')), section => section.title),
+    ['实验安排与结果'],
+  )
+  for (const prop of ['order_attachments', 'experiment_result', 'raw_data', 'repeat', 'remark', 'estimated_duration', 'updated_at']) {
     assert.ok(props.includes(prop))
   }
-  assert.equal(orderFields.length, 18)
+  assert.equal(orderFields.length, 16)
   assert.deepEqual([true, false, 0, null, ''].map(detailValue), ['是', '否', 0, '—', '—'])
 })
 
-test('排班和上传按钮仅出现一次，位于右侧操作列', () => {
-  const source = component('AffinityDetectionList.vue').template.content
+test('列表的实验人员筛选使用可搜索、可清空的名单下拉', () => {
+  const { scriptSetup, template } = component('AffinityDetectionList.vue')
+  assert.match(template.content, /<ElSelect\s+v-model="filters\.experimenter"[^>]+clearable\s+filterable[^>]+@change="search"[\s\S]*?<ElOption v-for="option in ownerOptions"/)
+  const script = scriptSetup.content
+  const filters = { experimenter: '申钰' }
+  const { ownerOptions, buildQuery } = runInNewContext(`
+    ${script.slice(script.indexOf('const ownerOptions'), script.indexOf('const defaultOrderTime'))}
+    ${script.slice(script.indexOf('function buildQuery'), script.indexOf('let requestId'))}
+    ;({ ownerOptions, buildQuery })`, { filters })
+  assert.deepEqual([...ownerOptions], experimenterNames)
+  assert.equal(buildQuery(1, 20).experimenter, '申钰')
+  filters.experimenter = ''
+  assert.equal(buildQuery(1, 20).experimenter, undefined)
+})
+
+test('表头箭头收起或展开整列，展开后按钮沿用原权限', async () => {
+  const { scriptSetup, template } = component('AffinityDetectionList.vue')
+  const source = template.content
   const actions = source.match(/<ElTableColumn\s+label="操作"[\s\S]*?<\/ElTableColumn>/)[0]
   assert.match(actions, /fixed="right"/)
-  assert.match(actions, /scheduleDialog.open\(row\)">开始排班[\s\S]*resultDialog.open\(row\)">上传实验结果/)
+  assert.match(actions, /:width="actionColumnWidth"/)
+  assert.match(actions, /#header>\s*<div class="action-column-header">\s*<span>操作<\/span>/)
+  assert.match(actions, /#header[\s\S]*:icon="actionsCollapsed \? ArrowLeft : DArrowRight"[\s\S]*:aria-expanded="!actionsCollapsed"[\s\S]*@click\.stop="toggleActions"/)
+  assert.match(actions, /#default="\{ row \}"[\s\S]*v-if="!actionsCollapsed" class="schedule-actions"/)
+  assert.match(actions, /v-if="canSchedule"[^>]+scheduleDialog.open\(row\)">开始排班/)
+  assert.match(actions, /v-if="canUpload"[^>]+resultDialog.open\(row\)">上传实验结果/)
+  assert.doesNotMatch(actions, /ElDropdown|更多/)
   assert.doesNotMatch(source.replace(actions, ''), /开始排班|上传实验结果/)
-  assert.match(source, /experiment_result[\s\S]*order_attachments[\s\S]*downloadResult\(file\)[\s\S]*{{ file.name }}/)
+  assert.match(source, /experiment_result[\s\S]*raw_data[\s\S]*order_attachments[\s\S]*downloadResult\(file\)[\s\S]*{{ file.name }}/)
   assert.doesNotMatch(source, /previewRow|排班预览/)
   assert.doesNotMatch(source, /v-if="canCreate"|>新增</)
-  assert.match(actions, /v-if="canSchedule"[\s\S]*v-if="canUpload"/)
+  assert.doesNotMatch(source, /实验进度/)
+  const script = scriptSetup.content
+  const canSchedule = ref(false)
+  const canUpload = ref(false)
+  const layoutWidths = []
+  const { actionsCollapsed, actionColumnWidth, toggleActions } = runInNewContext(`
+    ${script.slice(script.indexOf('const actionsCollapsed'), script.indexOf('const downloading'))}
+    ${script.slice(script.indexOf('async function toggleActions'), script.indexOf('function saved'))}
+    ;({ actionsCollapsed, actionColumnWidth, toggleActions })`, {
+    ref, computed, canSchedule, canUpload,
+    nextTick: () => Promise.resolve(),
+    tableRef: ref({ doLayout: () => layoutWidths.push(actionColumnWidth.value) }),
+  })
+  assert.equal(actionsCollapsed.value, true)
+  assert.equal(actionColumnWidth.value, 80)
+  await toggleActions()
+  assert.equal(actionsCollapsed.value, false)
+  assert.equal(actionColumnWidth.value, 80)
+  canSchedule.value = true
+  assert.equal(actionColumnWidth.value, 164)
+  canUpload.value = true
+  assert.equal(actionColumnWidth.value, 272)
+  await toggleActions()
+  await toggleActions()
+  assert.deepEqual(layoutWidths, [80, 80, 272])
   for (const label of [
-    '靶点名称', '实验类型', '实验进度', '项目级别', '项目状态', '实验负责人',
+    '靶点名称', '实验类型', '项目级别', '项目状态', '实验负责人',
     '实验人员', 'PM', '创建人', '实验记录本号', '下单开始时间', '下单结束时间',
   ]) {
     assert.match(source, new RegExp(label))
@@ -68,98 +130,120 @@ test('排班和上传按钮仅出现一次，位于右侧操作列', () => {
   component('AffinityCreateDialog.vue')
 })
 
-test('实验结果多选、追加及删除仅在确认后作用于当前行，取消和失败不修改原文件', async () => {
+test('实验结果和原始数据分别多选，仅确认后追加或移除，取消和失败不修改原文件', async () => {
   const dialog = component('AffinityResultDialog.vue')
   assert.match(dialog.template.content, /multiple[\s\S]*:auto-upload="false"/)
+  assert.match(dialog.template.content, /v-for="group in groups"[\s\S]*v-model:file-list="files\[group.key\]"/)
   const script = dialog.scriptSetup.content
   const warnings = []
   const requests = []
   let failed = false
   const form = runInNewContext(`${script.slice(script.indexOf('const visible'), script.indexOf('defineExpose'))}
-    ;({ open, confirm, reset, files, visible })`, {
-    ref, ElMessage: { warning: message => warnings.push(message) },
-    validateAffinityFiles: api().validateAffinityFiles,
+    ;({ open, confirm, reset, files, visible, groups, hasChanges })`, {
+    computed, ref, shallowRef, ElMessage: { warning: message => warnings.push(message) },
+    ...api(),
     notifyApiError: () => { failed = true },
-    async saveAffinityResults(row, added, removed) {
-      requests.push({ added, removed })
+    async saveAffinityResults(row, added, removed, rawFiles) {
+      requests.push({ added, removed, rawFiles })
       if (requests.length === 2) throw new Error('network')
       return {
         version: row.version + 1,
         experiment_result: [...row.experiment_result.filter(f => !removed.includes(f.id)),
           ...added.map((f, i) => ({ name: f.name, id: row.version * 100 + i }))],
+        raw_data: [...(row.raw_data ?? []).filter(f => !removed.includes(f.id)),
+          ...rawFiles.map((f, i) => ({ name: f.name, id: row.version * 100 + 50 + i }))],
       }
     },
     emit(event, row, saved) { Object.assign(row, saved) },
   })
-  const row = { id: 1, version: 1, experiment_result: [] }
-  const files = ['结果.zip', '图片.PNG', '表格.xlsx', '报告.docx'].map(name => new File(['sample'], name))
+  assert.deepEqual(Array.from(form.groups, group => group.title), ['上传实验结果', '上传原始数据'])
+  const legacy = { name: '旧图片.PNG', id: 1 }
+  const row = { id: 1, version: 1, experiment_result: [legacy] }
+  const files = ['结果.ZIP', '表格.xlsx', '报告.docx'].map(name => new File(['sample'], name))
+  const rawFiles = ['原始.xls', '原始.zip'].map(name => new File(['sample'], name))
   form.open(row)
-  form.files.value = files.map(raw => ({ raw }))
-  assert.equal(row.experiment_result.length, 0)
+  assert.equal(Boolean(form.hasChanges.value), false)
+  form.files.value.experiment_result.push(...files.map(raw => ({ raw })))
+  form.files.value.raw_data = rawFiles.map(raw => ({ raw }))
+  assert.deepEqual(row.experiment_result, [legacy])
   await form.confirm()
   const original = row.experiment_result
-  assert.deepEqual(original.map(f => f.name), files.map(f => f.name))
+  const originalRaw = row.raw_data
+  assert.deepEqual(original.map(f => f.name), [legacy.name, ...files.map(f => f.name)])
+  assert.deepEqual(Array.from(originalRaw, f => f.name), rawFiles.map(f => f.name))
   form.open(row)
-  form.files.value.splice(0, 1)
+  form.files.value.experiment_result.splice(0, 1)
+  form.files.value.raw_data.splice(0, 1)
   form.reset()
   assert.equal(row.experiment_result, original)
+  assert.equal(row.raw_data, originalRaw)
   form.open({ experiment_result: [] })
-  assert.equal(form.files.value.length, 0)
+  assert.equal(form.files.value.experiment_result.length, 0)
+  assert.equal(form.files.value.raw_data.length, 0)
   form.open(row)
-  for (const raw of [new File(['a'], 'a.exe'), new File([], '空.doc'), { name: '大.zip', size: 52428801 }]) {
-    form.files.value.push({ raw })
+  for (const raw of [new File(['a'], 'a.PNG'), new File([], '空.doc'), { name: '大.zip', size: 52428801 }]) {
+    form.files.value.raw_data.push({ raw })
     await form.confirm()
     assert.equal(form.visible.value, true)
     assert.equal(row.experiment_result, original)
-    form.files.value.pop()
+    assert.equal(row.raw_data, originalRaw)
+    form.files.value.raw_data.pop()
   }
   assert.equal(warnings.length, 3)
-  const extra = new File(['extra'], '图片.PNG')
-  form.files.value.shift()
-  form.files.value.push({ raw: extra })
+  assert.ok(warnings.every(message => message.startsWith('上传原始数据')))
+  const extra = new File(['extra'], '原始记录.DOC')
+  form.files.value.raw_data.shift()
+  form.files.value.raw_data.push({ raw: extra })
   await form.confirm()
   assert.equal(failed, true)
   assert.equal(form.visible.value, true)
   assert.equal(row.experiment_result, original)
+  assert.equal(row.raw_data, originalRaw)
   await form.confirm()
   assert.equal(row.version, 3)
-  assert.deepEqual([...requests.at(-1).added], [extra])
-  assert.deepEqual([...requests.at(-1).removed], [original[0].id])
-  assert.deepEqual(row.experiment_result.map(f => f.name), [...files.slice(1), extra].map(f => f.name))
+  assert.deepEqual([...requests.at(-1).added], [])
+  assert.deepEqual([...requests.at(-1).rawFiles], [extra])
+  assert.deepEqual([...requests.at(-1).removed], [originalRaw[0].id])
+  assert.deepEqual(Array.from(row.raw_data, f => f.name), [rawFiles[1].name, extra.name])
   form.open(row)
-  form.files.value = []
+  form.files.value.experiment_result = []
+  form.files.value.raw_data = []
   await form.confirm()
   assert.equal(row.experiment_result.length, 0)
+  assert.equal(row.raw_data.length, 0)
 })
 
 test('分页、排班与附件接口路径和表单字段一致，下载只传附件 ID', async () => {
   const client = api((url, body) => [url, body])
-  const file = new File(['selected'], '结果.7z')
+  const file = new File(['selected'], '结果.zip')
+  const rawFiles = [new File(['first'], '原始.xlsx'), new File(['second'], '原始.docx')]
   assert.equal(client.listAffinityOrders({ page: 1 })[0], '/discovery/affinity-detection/list')
   assert.equal(client.saveAffinitySchedule({ id: 4 })[0], '/discovery/affinity-detection/schedule')
-  const [url, body] = client.saveAffinityResults({ id: 4, version: 2 }, [file], [3, 5])
+  const [url, body] = client.saveAffinityResults({ id: 4, version: 2 }, [file], [3, 5], rawFiles)
   assert.equal(url, '/discovery/affinity-detection/results')
   assert.equal(body.get('id'), '4')
   assert.equal(body.get('version'), '2')
   assert.deepEqual(body.getAll('remove_ids'), ['3', '5'])
   assert.equal(await body.get('files').text(), 'selected')
+  assert.deepEqual(body.getAll('raw_files').map(f => f.name), rawFiles.map(f => f.name))
   assert.deepEqual(client.downloadAffinityFile({ id: 7, name: file.name }), ['/api/discovery/affinity-detection/files/7', file.name])
 })
 
 test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保存成功后才回显', async () => {
-  const script = component('AffinityScheduleDialog.vue').scriptSetup.content
+  const { scriptSetup, template } = component('AffinityScheduleDialog.vue')
+  const script = scriptSetup.content
+  assert.match(template.content, /:multiple="field.multiple"[\s\S]*v-if="!field.multiple && field.options.length"/)
   const warnings = []
+  const requests = []
   const form = runInNewContext(`${script.slice(script.indexOf('const visible'), script.indexOf('defineExpose'))}
     ;({ open, confirm, draft, fields, visible })`, {
     computed, ref, ElMessage: { warning: text => warnings.push(text) },
     async saveAffinitySchedule(values) {
+      requests.push(values)
       assert.equal(values.id, 12)
-      assert.equal(values.version, 2)
-      assert.equal(values.estimated_duration, undefined)
-      assert.equal(values.ended_at, '2026-12-19 01:00')
-      assert.equal(values.notebook_no, null)
-      assert.equal(values.instrument, null)
-      return { ...values, version: 3, estimated_duration: '1.5 h' }
+      assert.equal(Object.hasOwn(values, 'instrument'), false)
+      assert.equal(Object.hasOwn(values, 'experiment_progress'), false)
+      return { ...values, version: values.version + 1, estimated_duration: '1.5 h' }
     },
     emit(event, row, values) {
       assert.equal(event, 'confirm')
@@ -167,25 +251,35 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
     },
   })
   assert.deepEqual(Array.from(form.fields, field => field.label), [
-    '实验负责人', '实验人员', '记录本号', '使用仪器', '实验项目分类', '实验进度',
+    '实验负责人', '实验人员', '记录本号', '实验项目分类',
   ])
-  assert.deepEqual(Array.from(form.fields.filter(field => field.options), f => f.label), ['实验负责人', '实验项目分类', '实验进度'])
+  assert.deepEqual(Array.from(form.fields.filter(field => field.options), f => f.label), ['实验负责人', '实验人员', '实验项目分类'])
   const owner = form.fields.find(field => field.key === 'experiment_owner')
   assert.equal(new Set(owner.options).size, 11)
   assert.equal(owner.filterable, true)
-  const progress = form.fields.find(field => field.key === 'experiment_progress')
-  assert.deepEqual([...progress.options], ['未开始', '进行中', '已完成', '已暂停', '已终止'])
+  assert.equal(owner.multiple, true)
+  const experimenter = form.fields.find(field => field.key === 'experimenter')
+  assert.deepEqual([...experimenter.options], experimenterNames)
+  assert.equal(experimenter.filterable, true)
+  assert.equal(experimenter.multiple, true)
   const category = form.fields.find(field => field.key === 'experiment_project_category')
   assert.deepEqual([...category.options], ['T200', '8K', 'Fortebio', 'Carterra', '体外活性', 'Gator'])
   assert.equal(category.filterable, true)
-  const row = { id: 12, version: 2, remark: '原备注' }
+  assert.equal(category.multiple, undefined)
+  const row = {
+    id: 12, version: 2, remark: '原备注', notebook_no: 'NB-01', instrument: '旧仪器',
+    experiment_owner: '李紫燕', experimenter: '原实验人员',
+  }
   form.open(row)
-  assert.equal(form.draft.value.experiment_owner, '')
-  form.draft.value.experiment_owner = owner.options[2]
+  assert.equal(Object.hasOwn(form.draft.value, 'instrument'), false)
+  assert.equal(form.draft.value.notebook_no, 'NB-01')
+  form.draft.value.notebook_no = 'NB-02'
+  assert.deepEqual([...form.draft.value.experiment_owner], ['李紫燕'])
+  form.draft.value.experiment_owner.push(owner.options[2])
+  assert.deepEqual([...form.draft.value.experimenter], ['原实验人员'])
+  form.draft.value.experimenter.push(experimenter.options[7])
   assert.equal(form.draft.value.experiment_project_category, '')
   form.draft.value.experiment_project_category = 'Fortebio'
-  assert.equal(form.draft.value.experiment_progress, '')
-  form.draft.value.experiment_progress = '已暂停'
   assert.equal(form.draft.value.repeat, false)
   Object.assign(form.draft.value, { startDate: '2026-12-18', startTime: '23:30', remark: '新备注', repeat: true })
   await form.confirm()
@@ -196,18 +290,32 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
   assert.equal(row.remark, '原备注')
   form.draft.value.endDate = '2026-12-19'
   await form.confirm()
+  assert.equal(requests[0].version, 2)
+  assert.equal(requests[0].estimated_duration, undefined)
+  assert.equal(requests[0].ended_at, '2026-12-19 01:00')
+  assert.equal(requests[0].notebook_no, 'NB-02')
+  assert.equal(requests[0].experiment_owner, '李紫燕、都璐珩')
+  assert.equal(requests[0].experimenter, '原实验人员、申钰')
   assert.equal(row.version, 3)
   assert.equal(row.estimated_duration, '1.5 h')
   assert.equal(row.remark, '新备注')
+  assert.equal(row.notebook_no, 'NB-02')
+  assert.equal(row.instrument, '旧仪器')
   assert.equal(form.visible.value, false)
   form.open(row)
-  assert.equal(form.draft.value.experiment_owner, '都璐珩')
-  assert.equal(form.draft.value.experiment_progress, '已暂停')
+  assert.deepEqual([...form.draft.value.experiment_owner], ['李紫燕', '都璐珩'])
+  assert.deepEqual([...form.draft.value.experimenter], ['原实验人员', '申钰'])
   assert.equal(form.draft.value.experiment_project_category, 'Fortebio')
   assert.equal(form.draft.value.repeat, true)
   assert.equal(form.draft.value.startTime, '23:30')
+  form.draft.value.experiment_owner = []
+  form.draft.value.experimenter = []
+  await form.confirm()
+  assert.equal(requests[1].experiment_owner, null)
+  assert.equal(requests[1].experimenter, null)
   form.open({})
-  assert.equal(form.draft.value.experiment_owner, '')
+  assert.deepEqual([...form.draft.value.experiment_owner], [])
+  assert.deepEqual([...form.draft.value.experimenter], [])
   assert.equal(form.draft.value.experiment_project_category, '')
   assert.equal(form.draft.value.remark, '')
   assert.equal(form.draft.value.repeat, false)

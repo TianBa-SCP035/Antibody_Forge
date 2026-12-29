@@ -1009,7 +1009,6 @@ CREATE TABLE IF NOT EXISTS discovery_affinity_detection (
   ended_at DATETIME NULL COMMENT '结束时间',
   experiment_owner VARCHAR(64) NULL COMMENT '实验负责人',
   experimenter VARCHAR(255) NULL COMMENT '实验员',
-  experiment_progress VARCHAR(32) NULL COMMENT '实验进度',
   experiment_project_category VARCHAR(64) NULL COMMENT '实验项目分类',
   is_repeat TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否重复',
   remark TEXT NULL COMMENT '备注',

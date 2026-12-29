@@ -3239,6 +3239,21 @@ def _gbk_zip_bytes(entries: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
+def _stored_rar(name: bytes, payload: bytes) -> bytes:
+    """最小的未压缩 RAR4 测试包，无外部工具依赖。"""
+    import struct
+    import zlib
+
+    def header(kind, flags, content):
+        raw = struct.pack("<BHH", kind, flags, len(content) + 7) + content
+        return struct.pack("<H", zlib.crc32(raw) & 65535) + raw
+
+    info = struct.pack("<IIBIIBBHI", len(payload), len(payload), 3, zlib.crc32(payload),
+                       0, 20, 0x30, len(name), 0o100644)
+    return (b"Rar!\x1a\x07\x00" + header(0x73, 0, bytes(6))
+            + header(0x74, 0x8000, info + name) + payload + header(0x7b, 0x4000, b""))
+
+
 class DetectionSharedMirrorTests(DbTestCase):
     tables = (
         MolecularDetectionOrder,
@@ -3250,6 +3265,60 @@ class DetectionSharedMirrorTests(DbTestCase):
         MolecularTransfectionOrder,
         SysFeatureFlag,
     )
+
+    def test_shared_expansion_limits_and_collision(self):
+        from modules.molecular_cell.detection_synthesis import shared_archives as archives
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = root / "test.zip"
+            (root / "test").mkdir()
+            original = root / "test/keep"
+            original.write_bytes(b"keep")
+
+            def publish(data):
+                package.write_bytes(data)
+                return archives.expand_tracked(root, {"new": package.name}, {}, lambda path: None)
+
+            inner = _zip_bytes({"keep": b"demo"})
+            nested = _zip_bytes({"inner.zip": inner})
+            with self.assertRaises(ValueError):
+                publish(_zip_bytes({"../escape": b"x"}))
+            with patch.object(archives, "MAX_DEPTH", 1), self.assertRaises(ValueError):
+                publish(nested)
+            with patch.object(archives, "MAX_BYTES", len(inner) + 3), self.assertRaises(ValueError):
+                publish(nested)
+            self.assertFalse((root / "test_2").exists())
+            self.assertIn("test_2/keep", publish(inner).values())
+            self.assertEqual(original.read_bytes(), b"keep")
+
+    def test_nested_shared_archives(self):
+        from modules.molecular_cell.detection_synthesis import shared_mirror
+
+        order = MolecularDetectionOrder(detection_order_id="DET-261230-TEST01",
+                                        source_status=detection.PROGRESS_AWAIT, status=detection.STATUS_OPEN)
+        self.db.add(order)
+        self.db.commit()
+        inner = _zip_bytes({"子目录/report.txt": b"demo"})
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as shared, (
+            patch.object(get_settings(), "repository_root", Path(repo))
+        ), patch.object(get_settings(), "detection_shared_dir", shared):
+            for filename, data, rel in [
+                ("beacon.rar", _stored_rar(b"sub/nested.zip", inner), "beacon/sub/nested"),
+                ("batch.zip", _zip_bytes({"sub/nested.zip": inner}), "batch/sub/nested"),
+            ]:
+                with self.subTest(filename=filename):
+                    saved = detection.add_archive(self.db, order.id, filename, data)
+                    directory = shared_mirror.sync_order_to_shared(self.db, order.id)
+                    leaf = directory / rel / "子目录/report.txt"
+                    self.assertTrue(leaf.is_file(), [f.relative_to(directory) for f in directory.rglob("*")])
+                    self.assertEqual(leaf.read_bytes(), b"demo")
+                    self.assertEqual((directory / (rel + ".zip")).read_bytes(), inner)
+                    self.assertEqual(len(list(directory.rglob("report.txt"))), 1)
+                    record = next(f for f in saved["files"] if f["original_name"] == filename)
+                    self.assertEqual(detection.file_download(self.db, record["id"])[0].read_bytes(), data)
+                    detection.delete_file(self.db, record["id"])
+                    self.assertFalse(leaf.exists())
 
     def test_gbk_zip_decodes_names_mirrors_nested_plaintext_and_renames_on_save(self):
         from modules.molecular_cell.detection_synthesis import shared_mirror

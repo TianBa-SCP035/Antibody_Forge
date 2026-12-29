@@ -47,8 +47,8 @@ test('实际打包 3000 个小文件，保留子目录与同名文件，3001 个
   await assert.rejects(scan([...entries, entry('extra.seq')]), /3000/)
 })
 
-test('多选的 ZIP 各自上传，其他散文件合成一包，保留文件夹中的 ZIP', () => {
-  const files = ['一.zip', '二.ZIP', 'A.seq', 'B.seq'].map(name => ({ name }))
+test('多选的 ZIP 和 RAR 各自上传，其他散文件合成一包，保留文件夹中的 ZIP', () => {
+  const files = ['一.zip', '二.RAR', 'A.seq', 'B.seq'].map(name => ({ name }))
   const nested = { name: 'sub.zip', webkitRelativePath: 'folder/sub.zip' }
   assert.deepEqual(splitSelection([...files, nested]), [[files[0]], [files[1]], [files[2], files[3], nested]])
 })

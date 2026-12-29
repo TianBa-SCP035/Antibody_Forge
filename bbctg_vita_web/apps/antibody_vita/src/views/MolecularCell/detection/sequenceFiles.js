@@ -10,7 +10,7 @@ export function splitSelection(entries) {
   const archives = []
   const loose = []
   for (const entry of entries) {
-    if (!entry.isDirectory && !entry.webkitRelativePath && entry.name.toLowerCase().endsWith('.zip')) {
+    if (!entry.isDirectory && !entry.webkitRelativePath && /\.(zip|rar)$/i.test(entry.name)) {
       archives.push([entry])
     } else {
       loose.push(entry)

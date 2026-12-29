@@ -23,9 +23,9 @@
       </div>
       <div class="drop-actions">
         <ElButton type="primary" :disabled="busy" @click="$refs.folder.click()">选择文件夹</ElButton>
-        <ElButton :disabled="busy" @click="$refs.files.click()">选择文件 / ZIP</ElButton>
+        <ElButton :disabled="busy" @click="$refs.files.click()">选择文件</ElButton>
       </div>
-      <div class="seq-upload-tip"><span>文件夹及散文件自动打包</span><span>每包最多 3000 个文件，解压后不超过 500 MB</span></div>
+      <div class="seq-upload-tip"><span>文件夹自动打包，ZIP / RAR 在共享目录自动展开</span><span>每包最多 3000 个文件，解压后不超过 500 MB</span></div>
     </div>
     <div v-if="!totalCount && !canEdit" class="seq-empty">暂无测序文件</div>
 
@@ -52,7 +52,7 @@
 
       <div v-for="file in groups.loose" :key="file.id" class="seq-item">
         <div class="seq-item-main">
-          <span class="seq-kind-tag" :class="`is-${file.file_kind || 'other'}`">{{ kindLabel(file.file_kind) }}</span>
+          <span class="seq-kind-tag" :class="`is-${file.file_kind || 'other'}`">{{ kindLabel(file.file_kind, file.original_name) }}</span>
           <button
             type="button"
             class="file-name"
@@ -95,7 +95,7 @@
         <div v-if="filteredFiles.length" ref="memberList" class="archive-member-list">
           <div v-for="file in pageFiles" :key="file.id" class="seq-item">
             <div class="seq-item-main">
-              <span class="seq-kind-tag" :class="`is-${file.file_kind || 'other'}`">{{ kindLabel(file.file_kind) }}</span>
+              <span class="seq-kind-tag" :class="`is-${file.file_kind || 'other'}`">{{ kindLabel(file.file_kind, file.original_name) }}</span>
               <div class="member-label" :title="memberPath(file)">
                 <strong class="drawer-readonly">{{ file.original_name }}</strong>
                 <span v-if="memberDirectory(file)">{{ memberDirectory(file) }}</span>
@@ -243,7 +243,8 @@ export default {
       this.onlineFile = null
       this.busy = false
     },
-    kindLabel(kind) {
+    kindLabel(kind, name) {
+      if (/\.rar$/i.test(name)) return 'RAR'
       return FILE_KIND_LABELS[kind] || kind || '文件'
     },
     canOnlinePreview(file) {

@@ -5,6 +5,7 @@ pymysql
 pydantic-settings
 python-dotenv
 python-multipart
+libarchive-c==5.1
 openpyxl
 apscheduler
 requests

@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularDetectionFile, MolecularDetectionOrder
+from . import shared_archives
 from utils.clock import now_local
 from utils.uploads import contained_path
 
@@ -529,16 +530,6 @@ def _sync_locked(
     planned = _plan_order_items(db, order, seq_rows, result_rows, can_decrypt=can_decrypt)
     desired_synced = {sync_key: rel_posix for sync_key, rel_posix, _, _ in planned}
 
-    for old_key, old_rel in prev_synced.items():
-        if desired_synced.get(old_key) == old_rel:
-            continue
-        try:
-            old_target = contained_path(target_dir, old_rel)
-            old_target.unlink(missing_ok=True)
-            _prune_empty_parents(old_target, target_dir)
-        except Exception:
-            logger.warning("清理共享盘旧文件失败 path=%s", old_rel, exc_info=True)
-
     for index, (sync_key, rel_posix, suffix, populate_fn) in enumerate(planned):
         if progress:
             progress(index, len(planned))
@@ -546,6 +537,32 @@ def _sync_locked(
         if not force and prev_synced.get(sync_key) == rel_posix and dest.is_file():
             continue
         _write_decrypted(db, populate_fn, dest, suffix, can_decrypt=can_decrypt)
+
+    def prepare(path: Path) -> None:
+        if can_decrypt:
+            decrypt_upload_file_if_available(db, path)
+
+    try:
+        desired_synced.update(shared_archives.expand_tracked(
+            target_dir, desired_synced, prev_synced, prepare, force=force,
+        ))
+    except Exception:
+        # 记录已同步的原件，保留旧清单供重试或删除附件时清理。
+        info = _order_info_payload(order, display_status, {**prev_synced, **desired_synced})
+        (target_dir / ORDER_INFO_FILENAME).write_text(
+            json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+        )
+        raise
+    retained = set(desired_synced.values())
+    for old_rel in prev_synced.values():
+        if old_rel in retained:
+            continue
+        try:
+            old_target = contained_path(target_dir, old_rel)
+            old_target.unlink(missing_ok=True)
+            _prune_empty_parents(old_target, target_dir)
+        except Exception:
+            logger.warning("清理共享盘旧文件失败 path=%s", old_rel, exc_info=True)
 
     info_payload = _order_info_payload(order, display_status, desired_synced)
     (target_dir / ORDER_INFO_FILENAME).write_text(

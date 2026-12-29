@@ -7,7 +7,6 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, NaiveDatetime, PositiveInt, ValidationError, field_validator
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core.errors import ForbiddenError
 from core.response import success
@@ -21,6 +20,7 @@ from modules.system.audit_routes import audit
 
 router = APIRouter(dependencies=[require("discovery.page.affinity_detection")])
 receive_router = APIRouter(dependencies=[Depends(require_affinity_caller)])
+RECEIVE_MAX_BYTES = 2 * 1024 * 1024
 
 
 class ListRequest(BaseModel):
@@ -93,6 +93,12 @@ class ReceiveRequest(CreateRequest):
             raise ValueError("下单时间格式应为 YYYY-MM-DD HH:mm:ss") from exc
 
 
+class ReceiveFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    fileName: str
+    filePath: str
+
+
 class ScheduleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     id: PositiveInt
@@ -111,34 +117,6 @@ class ScheduleRequest(BaseModel):
     remark: str | None = Field(max_length=10000)
 
 
-def _receive_files(parts: list) -> list[dict]:
-    """files 只接受一次 Text JSON：单个对象或对象数组，字段为 fileName、filePath。"""
-    if not parts:
-        return []
-    if len(parts) > 1:
-        raise ValueError("files 最多传一次")
-    raw = parts[0]
-    if not isinstance(raw, str):
-        raise ValueError("files 请以 Text 传 JSON，不要上传文件内容")
-    text = raw.strip()
-    if not text:
-        return []
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ValueError("files 必须是 JSON 文本") from exc
-    items = payload if isinstance(payload, list) else [payload]
-    files = []
-    for item in items:
-        if not isinstance(item, dict) or set(item) != {"fileName", "filePath"}:
-            raise ValueError("files 每项只能包含 fileName 和 filePath")
-        name, path = item["fileName"], item["filePath"]
-        if not isinstance(name, str) or not isinstance(path, str):
-            raise ValueError("fileName 和 filePath 必须是字符串")
-        files.append({"fileName": name, "filePath": path})
-    return files
-
-
 @router.post("/list")
 def list_orders(data: ListRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.list_rows(db, data.model_dump()))
@@ -155,51 +133,49 @@ def create_order() -> dict:
     dependencies=[audit(AuditAction("discovery.affinity_detection.receive", "接收亲和力检测订单", "create", "affinity_detection"))],
     openapi_extra={
         "parameters": [{"in": "header", "name": CALLBACK_TOKEN_HEADER, "required": True, "schema": {"type": "string"}}],
-        "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+        "requestBody": {"required": True, "content": {"application/json": {"schema": {
             "type": "object", "minProperties": 1, "additionalProperties": False, "properties": {
-                "data": {"type": "string", "contentMediaType": "application/json",
-                         "contentSchema": ReceiveRequest.model_json_schema(), "description": "订单 JSON 字符串，各字段均可省略"},
-                "files": {"type": "string", "contentMediaType": "application/json",
-                          "description": "附件 JSON 文本，对象或数组，每项含 fileName、filePath"},
+                "data": ReceiveRequest.model_json_schema(),
+                "files": {"anyOf": [ReceiveFile.model_json_schema(), {
+                    "type": "array", "maxItems": service.MAX_FILES, "items": ReceiveFile.model_json_schema(),
+                }]},
             },
         }}}},
     },
 )
 async def receive_order(request: Request, db: Session = Depends(get_db)) -> dict:
-    """须携带专用令牌，无需登录。20 个业务字段均选填。files 以 Text 传 JSON。有实验项目编号且已存在则更新，否则新建。"""
-    # 鉴权通过后才解析附件；限定字段名和个数，避免调用方传错名称却静默丢失附件。
-    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
-        raise HTTPException(status_code=415, detail="请使用 multipart/form-data 提交订单")
+    """鉴权后解析订单 JSON；有实验项目编号且已存在则更新，否则新建。"""
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="请使用 application/json 提交订单")
+    raw = await request.body()
+    if len(raw) > RECEIVE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="订单请求体过大")
     try:
-        async with request.form(max_files=service.MAX_FILES, max_fields=2) as form:
-            if set(form) - {"data", "files"}:
-                raise ValueError("表单只允许 data 和 files，请将订单字段放入 data 的 JSON 中")
-            data = form.get("data", "{}")
-            if len(form.getlist("data")) > 1 or not isinstance(data, str):
-                raise ValueError("data 必须是 JSON 文本，且最多传一次")
-            files = _receive_files(form.getlist("files"))
-            if "data" not in form and not files:
-                raise ValueError("请提交 data 文本或 files 的 JSON 文本")
-            try:
-                order = ReceiveRequest.model_validate_json(data)
-            except ValidationError as exc:
-                error = exc.errors(include_input=False)[0]
-                field = ".".join(map(str, error["loc"])) or "data"
-                raise ValueError(f"{field}: {error['msg']}") from exc
-            item = await run_in_threadpool(
-                service.receive_external, db, order.model_dump(exclude={"created_by"}, exclude_unset=True), files,
-                order.created_by, "created_by" in order.model_fields_set,
-            )
-    except StarletteHTTPException as exc:
-        detail = str(exc.detail)
-        if exc.status_code == 400:
-            if detail.startswith("Too many fields"):
-                detail = "表单文本项过多，请只保留一项 data 和一项 files"
-            elif detail.startswith("Too many files"):
-                detail = "files 请以 Text 传 JSON，不要上传文件内容"
-            elif detail.startswith("Part exceeded maximum size"):
-                detail = "表单文本过大，请检查 data 和 files 长度"
-        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
+        body = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("请求体必须是有效的 JSON") from exc
+    if not isinstance(body, dict) or set(body) - {"data", "files"}:
+        raise ValueError("请求体必须是 JSON 对象，只允许 data 和 files")
+    attachments = body.get("files", [])
+    if isinstance(attachments, dict):
+        attachments = [attachments]
+    if not isinstance(attachments, list):
+        raise ValueError("files 必须是 JSON 对象或数组")
+    if len(attachments) > service.MAX_FILES:
+        raise ValueError(f"订单附件最多 {service.MAX_FILES} 个")
+    if "data" not in body and not attachments:
+        raise ValueError("请提交 data 对象或至少一份附件")
+    try:
+        order = ReceiveRequest.model_validate(body.get("data", {}))
+        files = [ReceiveFile.model_validate(file).model_dump() for file in attachments]
+    except ValidationError as exc:
+        error = exc.errors(include_input=False)[0]
+        field = ".".join(map(str, error["loc"]))
+        raise ValueError(f"{field}: {error['msg']}" if field else "data 和附件项必须是 JSON 对象") from exc
+    item = await run_in_threadpool(
+        service.receive_external, db, order.model_dump(exclude={"created_by"}, exclude_unset=True), files,
+        order.created_by, "created_by" in order.model_fields_set,
+    )
     return success({
         "id": item["id"], "experiment_project_code": item["experiment_project_code"],
         "attachment_count": len(item["order_attachments"]),

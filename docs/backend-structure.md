@@ -156,12 +156,17 @@ repository/
 
 ## 亲和力检测外部下单
 
-`POST /api/discovery/affinity-detection/receive` 接收一条订单及可选附件。请求头 `X-Callback-Token` 使用独立的 `AFFINITY_RECEIVE_TOKEN`，未配置则关闭接口；不校验来源 IP。只接受 `multipart/form-data`：`data` 为一个 UTF-8 JSON 文本字段，内容与原来的订单字段相同；`files` 为一个 Text 字段，值为 JSON。单份附件写成 `{"fileName":"文件名","filePath":"路径"}`，多份写成上述对象的数组。不要把附件放进 `data`，也不要上传文件内容。
+`POST /api/discovery/affinity-detection/receive` 接收一条订单及可选附件。请求头 `X-Callback-Token` 使用独立的 `AFFINITY_RECEIVE_TOKEN`，未配置则关闭接口；不校验来源 IP。请求使用 `Content-Type: application/json`（UTF-8），请求体只允许 `data` 和 `files`，不再接受 `multipart/form-data`。`data` 是订单对象，`files` 是单个附件对象或附件对象数组，两者均不需要转成字符串。不上传文件内容。
 
-`data` 和 `files` 各最多传一次。空的 `files` 文本忽略。`files` 若上传二进制文件、不是 JSON，或缺少 `fileName` / `filePath`，整单拒绝。
+```json
+{
+  "data": {"experiment_project_code": "E-001", "target_name": "示例靶点"},
+  "files": [{"fileName": "订单.pdf", "filePath": "oss/订单.pdf"}]
+}
+```
 
-外部下单的 20 个业务字段均选填，包含靶点名称和创建人。仅传附件时可省略 `data`，无附件时省略 `files`。`data={}` 也会创建订单。缺少 `target_name`、`created_by` 时保留空字符串；缺少 `ordered_at` 时取接收时间。其余文本、数字、布尔字段约束见 `/openapi.json` 中该接口的 `data.contentSchema`。不接受排班、结果、记录 ID 或版本。`fileName` 只收压缩包、Excel、Word、PDF，最多 20 个。页面不再提供本地新增。
+外部下单的 20 个业务字段均选填，包含靶点名称和创建人。仅传附件时可省略 `data`，无附件时可省略 `files` 或传 `[]`。`{"data":{}}` 也会创建订单。缺少 `target_name`、`created_by` 时保留空字符串；缺少 `ordered_at` 时取接收时间。字段约束见 `/openapi.json`。不接受排班、结果、记录 ID 或版本。附件项只允许 `fileName` 和 `filePath` 两个字符串字段，文件名只收压缩包、Excel、Word、PDF，最多 20 个。页面不再提供本地新增。
 
-传入非空 `experiment_project_code` 且库中已有相同编号时，更新该编号下最新一条订单：只改本次传入的订单字段，未传字段保持原值，排班和实验结果不动。本次传了 `files` 时替换订单附件，未传则保留原附件。没有该编号或未传编号时新建。同一编号若历史上有多条，更新最新一条。
+传入非空 `experiment_project_code` 且库中已有相同编号时，更新该编号下最新一条订单：只改本次传入的订单字段，未传字段保持原值，排班和实验结果不动。有附件传入时替换订单附件；未传或传空数组时保留原附件。没有该编号或未传编号时新建。同一编号若历史上有多条，更新最新一条。
 
 订单写入 `discovery_affinity_detection`，附件只把 OSS 路径和原文件名写入 `discovery_affinity_file`，不落本地磁盘。下载订单附件时由后端按保存的路径去 OSS 取文件：完整 `http(s)` 地址直接访问，相对路径或 `oss://` 路径拼到 `AFFINITY_OSS_BASE_URL`。实验结果仍保存在 `repository/uploads/affinity-detection/`。任一附件路径不合法则整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。超时先在亲和力检测页面核对该实验项目编号，不能盲目重发。

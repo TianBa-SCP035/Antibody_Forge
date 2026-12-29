@@ -290,6 +290,7 @@ def _require_file_write(context: UserContext, *, product: bool) -> None:
 def upload_file(
     background_tasks: BackgroundTasks,
     task_id: UUID | None = Form(default=None),
+    archive_id: int | None = Form(default=None, gt=0),
     order_id: int = Form(gt=0),
     file: UploadFile = File(...),
     placement: str = Form(default=""),
@@ -298,13 +299,18 @@ def upload_file(
     context: UserContext = Depends(get_user_context),
 ) -> dict:
     _require_file_write(context, product=(placement or "").strip() == "product")
+    if archive_id and (not task_id or placement.strip()):
+        raise ValueError("补传仅支持测序上传任务")
     if task_id is None or placement.strip() == "product":
         return success(service.upload_file(
             db, order_id, file, uploaded_by=actor_name(current_user), placement=placement,
         ))
     task = upload_tasks.start(current_user.id, task_id, order_id)
     try:
-        saved = service.upload_file(db, order_id, file, uploaded_by=actor_name(current_user), task=task)
+        if archive_id:
+            saved = service.supplement_archive(db, order_id, archive_id, file.file, actor_name(current_user), task)
+        else:
+            saved = service.upload_file(db, order_id, file, uploaded_by=actor_name(current_user), task=task)
     except Exception:
         task.fail()
         raise

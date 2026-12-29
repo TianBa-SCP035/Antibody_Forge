@@ -3292,6 +3292,43 @@ class DetectionSharedMirrorTests(DbTestCase):
             self.assertIn("test_2/keep", publish(inner).values())
             self.assertEqual(original.read_bytes(), b"keep")
 
+    def test_supplement_sequence_package_and_current_download(self):
+        import io
+        import zipfile
+        from modules.molecular_cell.detection_synthesis import shared_mirror
+
+        order = MolecularDetectionOrder(detection_order_id="DET-261230-TEST02",
+                                        source_status=detection.PROGRESS_AWAIT, status=detection.STATUS_OPEN)
+        self.db.add(order)
+        self.db.commit()
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as shared, (
+            patch.object(get_settings(), "repository_root", Path(repo))
+        ), patch.object(get_settings(), "detection_shared_dir", shared):
+            saved = detection.add_archive(self.db, order.id, "root.zip", _zip_bytes({"root/a/b/x.seq": b"old"}))
+            zid = next(f["id"] for f in saved["files"] if f["file_kind"] == "zip")
+            old = next(f["id"] for f in saved["files"] if f["file_kind"] != "zip")
+
+            def add(path):
+                return detection.supplement_archive(self.db, order.id, zid, io.BytesIO(_zip_bytes({path: b"new"})))
+
+            with patch.object(detection, "_store_stream", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                add("root/a/b/y.seq")
+            self.assertTrue(detection.file_download(self.db, zid)[0].is_file())
+            add("root/a/b/y.seq")
+            with self.assertRaises(ValueError):
+                add("root/a/b/X.seq")
+            with self.assertRaises(ValueError):
+                add("root/a")
+            self.assertEqual(detection.file_download(self.db, old)[0].read_bytes(), b"old")
+            directory = shared_mirror.sync_order_to_shared(self.db, order.id)
+            self.assertEqual((directory / "root/a/b/y.seq").read_bytes(), b"new")
+            detection.delete_file(self.db, old)
+            self.assertFalse((directory / "root/a/b/x.seq").exists())
+            with zipfile.ZipFile(detection.file_download(self.db, zid)[0]) as current:
+                self.assertEqual(current.namelist(), ["root/a/b/y.seq"])
+            add("root/a/b/x.seq")
+            self.assertEqual((directory / "root/a/b/x.seq").read_bytes(), b"new")
+
     def test_nested_shared_archives(self):
         from modules.molecular_cell.detection_synthesis import shared_mirror
 

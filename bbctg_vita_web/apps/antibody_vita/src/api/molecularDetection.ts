@@ -65,12 +65,13 @@ export function handoffDetectionPlasmid(
   );
 }
 
-export function uploadDetectionFile(orderId: number, file: File, placement?: 'product', task?: { id: string; signal: AbortSignal; onProgress: (event: { loaded: number; total?: number }) => void }) {
+export function uploadDetectionFile(orderId: number, file: File, placement?: 'product', task?: { id: string; archiveId?: number; signal: AbortSignal; onProgress: (event: { loaded: number; total?: number }) => void }) {
   const form = new FormData();
   form.append('order_id', String(orderId));
   form.append('file', file);
   if (placement) form.append('placement', placement);
   if (task) form.append('task_id', task.id);
+  if (task?.archiveId) form.append('archive_id', String(task.archiveId));
   return requestClient.post(`${BASE}/files/upload`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: task ? 900_000 : UPLOAD_TIMEOUT,

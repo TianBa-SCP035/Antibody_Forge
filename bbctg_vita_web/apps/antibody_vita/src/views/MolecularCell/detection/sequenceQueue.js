@@ -63,8 +63,12 @@ async function run(t) {
   let poll
   try {
     t.state = 'scanning'
-    const batch = await scanFiles(t.entries, (count, bytes) => Object.assign(t, { count, bytes }), signal)
+    const batch = t.archiveId ? t.entries : await scanFiles(t.entries, (count, bytes) => Object.assign(t, { count, bytes }), signal)
     signal.throwIfAborted()
+    if (t.archiveId) {
+      t.count = batch.rows.length
+      t.bytes = batch.rows.reduce((total, row) => total + row.file.size, 0)
+    }
     t.skipped = batch.skipped
     t.name = batch.pack ? batch.name + '.zip' : batch.rows[0].file.name
     t.state = 'packing'
@@ -88,7 +92,7 @@ async function run(t) {
       finally { checking = false }
     }, 1200)
     const saved = await send(t.orderId, file, undefined, {
-      id: t.id, signal,
+      id: t.id, archiveId: t.archiveId, signal,
       onProgress({ loaded, total }) {
         if (t.state !== 'sending') return
         t.done = loaded
@@ -140,10 +144,10 @@ export function uploadDetectionFile(orderId, entries, label) {
   return requests.at(-1)
 }
 
-function enqueue(orderId, entries, label) {
-  const first = entries[0]
+export function enqueue(orderId, entries, label, archiveId) {
+  const first = archiveId ? entries : entries[0]
   const name = first.webkitRelativePath?.split('/')[0] || first.name
-  const t = shallowReactive({ orderId, label, entries, name, id: taskId(),
+  const t = shallowReactive({ orderId, label, entries, archiveId, name, id: taskId(),
     controller: new AbortController(), state: 'queued', done: 0, total: 0, count: 0, bytes: 0 })
   queue.tasks.unshift(t)
   queue.folded = window.matchMedia('(max-width: 960px)').matches
@@ -167,7 +171,7 @@ export async function retryTask(t) {
     const entries = t.entries
     if (!entries) return
     dismiss(t)
-    return enqueue(t.orderId, entries, t.label)
+    return enqueue(t.orderId, entries, t.label, t.archiveId)
   }
   const status = await sequenceTask(t.id, t.state === 'sync_failed' ? 'retry-sync' : undefined)
   if (status.state === 'unknown') {

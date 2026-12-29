@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { unzipSync } from 'fflate'
-import { captureDrop, scanFiles, MAX_BYTES, splitSelection } from './sequenceFiles.js'
+import { captureDrop, planSupplement, scanFiles, MAX_BYTES, splitSelection } from './sequenceFiles.js'
 
 const scan = entries => scanFiles(entries, () => {}, new AbortController().signal)
 const entry = name => ({ isFile: true, file: resolve => resolve(new File(['x'], name)) })
@@ -51,4 +51,12 @@ test('多选的 ZIP 和 RAR 各自上传，其他散文件合成一包，保留�
   const files = ['一.zip', '二.RAR', 'A.seq', 'B.seq'].map(name => ({ name }))
   const nested = { name: 'sub.zip', webkitRelativePath: 'folder/sub.zip' }
   assert.deepEqual(splitSelection([...files, nested]), [[files[0]], [files[1]], [files[2], files[3], nested]])
+})
+
+test('补传定位到选中目录，跳过已有项，保留新子目录', () => {
+  const plan = path => planSupplement({ rows: [{ path }], skipped: 0 }, 'A/B/C', ['A/B/C/a.seq'])
+  assert.equal(plan('C/b.seq').rows[0].path, 'A/B/C/b.seq')
+  assert.equal(plan('C/A.seq').rows.length, 0)
+  assert.equal(plan('D/a.seq').rows[0].path, 'A/B/C/D/a.seq')
+  assert.equal(plan('b.seq').rows[0].path, 'A/B/C/b.seq')
 })

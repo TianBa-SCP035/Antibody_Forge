@@ -63,3 +63,22 @@ export async function scanFiles(entries, report, signal) {
   const singleRoot = folder && rows.every(row => row.path.startsWith(root + '/'))
   return { rows, skipped, pack: folder || rows.length > 1, name: singleRoot ? root : '测序文件' }
 }
+
+// 目标是包内目录。选择同名文件夹时只取内容，避免 B/B；其余保留相对层级。
+export function planSupplement(batch, target, existing) {
+  const known = new Set(existing.map(path => path.toLowerCase()))
+  const rows = []
+  let skipped = batch.skipped
+  for (const row of batch.rows) {
+    const parts = row.path.split('/')
+    if (target && parts.length > 1 && parts[0] === target.split('/').at(-1)) parts.shift()
+    const path = [target, ...parts].filter(Boolean).join('/')
+    if (known.has(path.toLowerCase())) {
+      skipped++
+      continue
+    }
+    rows.push({ ...row, path })
+  }
+  if (rows.length + existing.length > 3000) throw new Error('补传后每包最多 3000 个文件')
+  return { rows, skipped, pack: true, name: '补传' }
+}

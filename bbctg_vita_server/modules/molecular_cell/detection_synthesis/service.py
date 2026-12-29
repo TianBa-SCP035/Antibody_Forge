@@ -1210,15 +1210,133 @@ def upload_file(
                        mime_type=upload.content_type, placement=placement, task=task)
 
 
+def _edit_sequence_zip(db, order, archive, siblings, *, incoming=None, actor=None, task=None, remove=None):
+    """在新目录组装当前版本，提交前不动旧文件。调用方已锁定检测单。"""
+    original = archive.storage_path
+    prefix = _package_prefix(original)
+    children = [f for f in siblings if f.storage_path.startswith(prefix)]
+    layout = {idx: "/".join(parts) for idx, parts, _ in _zip_layout(_full_path(original))}
+    if not children and (not _full_path(prefix).is_dir() or not _full_path(original).is_file()):
+        raise ValueError("此附件未拆分，不能补传")
+    if any(is_product_upload(order.detection_order_id, f.storage_path, f.original_name)
+           for f in [archive, *children]):
+        raise ValueError("产物附件不能作为测序包编辑")
+    rows = []
+    for child in children:
+        if child is remove:
+            continue
+        stem = Path(child.storage_path).stem
+        if not stem.isdigit() or int(stem) not in layout:
+            raise ValueError("无法确认原目录，请重新打开压缩包")
+        rows.append((layout[int(stem)], child, None))
+    if incoming:
+        for name, info in _archive_plan(incoming, None):
+            path = PurePosixPath(decode_zip_filename(info).replace(chr(92), "/")).as_posix()
+            if is_product_upload(order.detection_order_id, original, name):
+                raise ValueError("不能补传产物附件")
+            rows.append((path, _File(order_id=order.id, original_name=name,
+                                     file_kind=_kind_for_name(name), uploaded_by=actor), info))
+    if len(rows) > MAX_ARCHIVE_FILES:
+        raise ValueError("补传后每包最多 3000 个文件")
+    seen = set()
+    dirs = set()
+    for path, _, _ in rows:
+        if len(PurePosixPath(path).parts) > 64:
+            raise ValueError("目录层级过多")
+        key = path.casefold()
+        parents = {str(parent) for parent in PurePosixPath(key).parents}
+        if key in seen or key in dirs or parents & seen:
+            raise ValueError(f"路径冲突，请刷新后重新选择：{path}")
+        seen.add(key)
+        dirs.update(parents)
+
+    folder = str(PurePosixPath(original).parent / secrets.token_hex(8))
+    package = _full_path(folder + ".zip")
+    directory = _full_path(folder)
+    previous = [_full_path(f.storage_path) for f in [archive, *children]]
+    written = []
+    directory.mkdir()
+    try:
+        remaining = _member_byte_limit(None)
+        with zipfile.ZipFile(package, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as output:
+            written.append(package)
+            for idx, (path, child, info) in enumerate(rows):
+                if task:
+                    task.progress("saving", idx, len(rows))
+                relative = f"{folder}/{idx:04d}{Path(child.original_name).suffix.lower()}"
+                source = incoming.open(info) if info else _full_path(child.storage_path).open("rb")
+                with source:
+                    storage, size = _store_stream(relative, source, written, remaining, task)
+                remaining -= size
+                output.write(written[-1], path)
+                child.storage_path = storage
+                child.byte_size = size
+                if info:
+                    db.add(child)
+        if package.stat().st_size > _outer_byte_limit(None):
+            raise ValueError("补传后压缩包超过大小限制")
+        if task:
+            task.committing(len(rows))
+        archive.storage_path = folder + ".zip"
+        archive.byte_size = package.stat().st_size
+        if remove:
+            db.delete(remove)
+        db.commit()
+    except Exception:
+        db.rollback()
+        for path in written:
+            path.unlink(missing_ok=True)
+        directory.rmdir()
+        raise
+    for path in previous:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    try:
+        _full_path(prefix).rmdir()
+    except OSError:
+        pass
+    if task:
+        task.progress("saved", task.total, task.total)
+    else:
+        try_sync_order_to_shared(db, order.id)
+    return serialize_rows(db, [order])[0]
+
+
+def supplement_archive(db, order_id, archive_id, stream, actor=None, task=None):
+    order = load_order(db, order_id, lock=True)
+    siblings = db.scalars(select(_File).where(_File.order_id == order.id)
+                          .execution_options(populate_existing=True).with_for_update()).all()
+    archive = next((f for f in siblings if f.id == archive_id and f.file_kind == ARCHIVE_KIND), None)
+    if not archive:
+        raise NotFoundError(MISSING_FILE)
+    if stream.seek(0, 2) > _outer_byte_limit(None):
+        raise ValueError("补传文件超过大小限制")
+    stream.seek(0)
+    try:
+        with zipfile.ZipFile(stream) as incoming:
+            return _edit_sequence_zip(db, order, archive, siblings, incoming=incoming, actor=actor, task=task)
+    except zipfile.BadZipFile as exc:
+        raise ValueError("补传压缩包无效") from exc
+
+
 def delete_file(db: Session, file_id: int) -> dict[str, Any]:
     record = db.get(_File, file_id)
     if record is None:
         raise NotFoundError(MISSING_FILE)
     order = load_order(db, record.order_id, lock=True)
+    siblings = db.scalars(select(_File).where(_File.order_id == order.id)
+                          .execution_options(populate_existing=True).with_for_update()).all()
+    if record not in siblings:
+        raise NotFoundError(MISSING_FILE)
+    if record.file_kind != ARCHIVE_KIND and not file_is_product_upload(db, file_id):
+        for archive in siblings:
+            if archive.file_kind == ARCHIVE_KIND and record.storage_path.startswith(_package_prefix(archive.storage_path)):
+                return _edit_sequence_zip(db, order, archive, siblings, remove=record)
     targets = [record]
     if record.file_kind == ARCHIVE_KIND:
         prefix = _package_prefix(record.storage_path)
-        siblings = db.scalars(select(_File).where(_File.order_id == order.id, _File.id != record.id)).all()
         targets.extend(item for item in siblings if str(item.storage_path).startswith(prefix))
     paths = [item.storage_path for item in targets]
     for item in targets:

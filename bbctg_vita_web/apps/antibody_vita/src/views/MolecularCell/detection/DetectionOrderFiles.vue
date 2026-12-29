@@ -44,7 +44,7 @@
           <span v-if="group.files.length" class="seq-member-chip">{{ group.files.length }} 个文件</span>
         </div>
         <span class="file-actions">
-          <ElButton link type="primary" @click.stop="openArchive(group.zip)">查看</ElButton>
+          <ElButton link type="primary" @click.stop="openArchive(group.zip)">{{ canEdit ? '查看 / 补传' : '查看' }}</ElButton>
           <ElButton link type="primary" @click.stop="downloadFile(group.zip)">下载</ElButton>
           <ElButton v-if="canEdit" link type="danger" :disabled="busy" @click.stop="removeFile(group.zip, true)">删除</ElButton>
         </span>
@@ -87,6 +87,20 @@
         </div>
       </template>
       <template v-if="preview">
+        <div v-if="canEdit && pathsReady" class="supplement">
+          <input ref="extraFiles" hidden type="file" multiple @change="supplement" />
+          <input ref="extraFolder" hidden type="file" multiple webkitdirectory @change="supplement" />
+          <select v-model="targetDir" :disabled="busy" aria-label="补传目标目录">
+            <option disabled :value="null">选择补传目标目录</option>
+            <option v-for="dir in directories" :key="dir" :value="dir">{{ dir || '包内根目录' }}</option>
+          </select>
+          <input v-model.trim="subDir" type="text" aria-label="新子目录" placeholder="可选新子目录，如 A/B" :disabled="busy" />
+          <ElButton size="small" type="primary" :disabled="busy || targetDir === null"
+            @click="$refs.extraFiles.click()">补传文件</ElButton>
+          <ElButton size="small" :disabled="busy || targetDir === null"
+            @click="$refs.extraFolder.click()">补传文件夹</ElButton>
+          <small>同名文件夹只补内容，已有路径跳过。删除请在列表中单独操作。</small>
+        </div>
         <div v-if="preview.files.length" class="archive-search">
           <input v-model="search" type="search" placeholder="搜索文件名或子目录" aria-label="搜索包内文件名或子目录"
             @input="changePage(1)" />
@@ -150,8 +164,8 @@
 <script>
 import { ElButton, ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 
-import { captureDrop } from './sequenceFiles'
-import { queue, uploadDetectionFile } from './sequenceQueue'
+import { captureDrop, planSupplement, scanFiles } from './sequenceFiles'
+import { enqueue, queue, uploadDetectionFile } from './sequenceQueue'
 import { notifyApiError } from '#/api/errors'
 import {
   deleteDetectionFile,
@@ -185,11 +199,25 @@ export default {
   emits: ['files-change'],
   data() {
     return {
-      dragging: false, paths: {}, page: 1, search: '', loadingPaths: false,
+      dragging: false, pathsReady: false, targetDir: null, subDir: '', paths: {}, page: 1, search: '', loadingPaths: false,
       busy: false, previewId: null, onlineFile: null, disposed: false, active: true, sessionSeq: 0,
     }
   },
   computed: {
+    directories() {
+      const paths = Object.values(this.paths)
+      const root = this.preview?.zip.original_name.slice(0, -4)
+      const wrapped = root && paths.length && paths.every(path => path.startsWith(root + '/'))
+      const dirs = new Set(wrapped ? [root] : [''])
+      for (const path of paths) {
+        const parts = path.split('/')
+        for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/'))
+      }
+      return [...dirs].sort()
+    },
+    previewStorage() {
+      return this.preview?.zip.storage_path
+    },
     hasTasks() {
       return queue.tasks.length > 0
     },
@@ -218,6 +246,9 @@ export default {
     },
   },
   watch: {
+    previewStorage(next, previous) {
+      if (next && previous && next !== previous && this.preview) this.openArchive(this.preview.zip)
+    },
     'row.id'(next, prev) {
       if (next !== prev) this.resetState()
     },
@@ -238,6 +269,7 @@ export default {
     resetState() {
       this.dragging = false
       this.paths = {}
+      this.pathsReady = false
       this.sessionSeq += 1
       this.previewId = null
       this.onlineFile = null
@@ -290,13 +322,19 @@ export default {
     },
     async openArchive(file) {
       this.search = ''
+      this.pathsReady = false
+      this.targetDir = null
+      this.subDir = ''
       this.loadingPaths = true
       this.previewId = file.id
       this.page = 1
       this.paths = {}
       try {
         const paths = await sequencePaths(file.id)
-        if (this.previewId === file.id) this.paths = paths
+        if (this.previewStorage === file.storage_path && this.previewId === file.id) {
+          this.paths = paths
+          this.pathsReady = true
+        }
       } catch (error) {
         if (this.previewId === file.id) notifyApiError(error, { messages: { default: '未能读取目录，当前显示文件名' } })
       } finally {
@@ -307,6 +345,34 @@ export default {
       if (!this.paths || !this.previewId || !file.storage_path?.includes('/')) return file.original_name
       const index = Number(file.storage_path.split('/').pop().split('.')[0])
       return this.paths[index] || file.original_name
+    },
+    async supplement(event) {
+      const files = Array.from(event.target.files)
+      event.target.value = ''
+      const row = this.row
+      const zip = this.preview?.zip
+      const target = this.targetDir
+      if (!files.length || !zip || target === null || this.busy) return
+      const seq = this.sessionSeq
+      const existing = this.preview.files.map(file => this.memberPath(file))
+      try {
+        const batch = await scanFiles(files, () => {}, new AbortController().signal)
+        if (this.subDir && this.subDir.split('/').some(part => !part || part === '.' || part === '..' || /[\\:*?"<>|]/.test(part))) {
+          return ElMessage.warning('新子目录请用 / 分隔，不能使用空段或特殊字符')
+        }
+        const plan = planSupplement(batch, [target, this.subDir].filter(Boolean).join('/'), existing)
+        if (!plan.rows.length) return ElMessage.info('没有新增文件，已有路径已跳过')
+        const example = plan.rows[0].path
+        await ElMessageBox.confirm(
+          '将向 ' + zip.original_name + ' 新增 ' + plan.rows.length + ' 个文件，跳过 ' + plan.skipped +
+          ' 个。首个文件路径为 ' + example + '。已有文件不会被修改或删除。',
+          '核对补传路径', { confirmButtonText: '确认补传', cancelButtonText: '重新选择' },
+        )
+        if (seq !== this.sessionSeq || this.previewId !== zip.id || this.row !== row || !this.canEdit || this.busy) return
+        await this.changeFiles(row, () => enqueue(row.id, plan, row.detection_order_id, zip.id), '补传失败')
+      } catch (error) {
+        if (error instanceof Error) ElMessage.error(error.message)
+      }
     },
     picked(event) {
       const files = Array.from(event.target.files)
@@ -322,8 +388,16 @@ export default {
       const files = captureDrop(event.dataTransfer)
       if (files.length) this.uploadArchive({ file: files })
     },
-    uploadArchive({ file }) {
+    async uploadArchive({ file }) {
       const row = this.row
+      if (Array.isArray(file) && this.groups.archives.length && file.some(item => item.isDirectory || item.webkitRelativePath)) {
+        try {
+          await ElMessageBox.confirm('这里会新建独立附件。要补到原目录，请取消并在原包点“查看 / 补传”。',
+            '新建附件？', { confirmButtonText: '新建附件', cancelButtonText: '取消' })
+        } catch {
+          return
+        }
+      }
       return this.changeFiles(row, () => uploadDetectionFile(row.id, file, row.detection_order_id || ('检测单 ' + row.id)), '上传失败')
     },
     async removeFile(file, wholePackage = false) {
@@ -454,6 +528,29 @@ export default {
 }
 .seq-upload-tip span { display: inline-block; }
 .seq-upload-tip span + span::before { content: ' · '; white-space: pre; }
+.supplement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
+}
+.supplement input[type="text"] { flex: 1 1 145px; }
+.supplement select { flex: 2 1 185px; }
+.supplement select, .supplement input[type="text"] {
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  color: var(--el-text-color-primary);
+  background: var(--el-bg-color);
+}
+.supplement small { width: 100%; color: var(--el-text-color-regular); }
+.supplement .el-button + .el-button { margin-left: 0; }
 .archive-search { margin-bottom: 12px; color: var(--el-text-color-regular); font-size: 13px; }
 .archive-search input, .seq-pager select {
   height: 32px;

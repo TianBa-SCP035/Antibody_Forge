@@ -1793,15 +1793,62 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertFalse(product._cacheable_plain(cipher, "吸光度.csv"))
         self.assertTrue(product._cacheable_plain("孔,1,2\nA,0.1,0.2\n".encode(), "吸光度.csv"))
 
+    def test_sequencing_3000_files_nested_names_and_limits(self):
+        from modules.molecular_cell.detection_synthesis import shared_mirror, upload_tasks
+
+        self._pcr()
+        row = self._one()
+        batch = {f"batch/{i // 100}/{i % 100}.seq": str(i).encode() for i in range(3000)}
+        data = _zip_bytes(batch)
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as shared, (
+            patch.object(get_settings(), "repository_root", Path(repo))
+        ), patch.object(get_settings(), "detection_shared_dir", shared):
+            task = upload_tasks.UploadTask(row.id)
+            saved = detection.upload_file(self.db, row.id, self._upload("batch.zip", data), task=task)
+            self.assertEqual(task.snapshot(), {"state": "saved", "done": 3000, "total": 3000})
+            self.assertEqual(len(saved["files"]), 3001)
+            parent = next(f for f in saved["files"] if f["file_kind"] == "zip")
+            self.assertEqual(detection.archive_paths(self.db, parent["id"])[2999], "batch/29/99.seq")
+            shared_dir = shared_mirror.sync_order_to_shared(self.db, row.id)
+            self.assertEqual((shared_dir / "batch/29/99.seq").read_bytes(), b"2999")
+            self.assertEqual((shared_dir / "batch/0/99.seq").read_bytes(), b"99")
+            with self.assertRaisesRegex(ValueError, "3000"):
+                detection.add_archive(self.db, row.id, "over.zip", _zip_bytes({**batch, "extra.seq": b"1"}))
+            with self.assertRaisesRegex(ValueError, "500 个"):
+                detection.add_archive(self.db, row.id, "product.zip", _zip_bytes(
+                    {f"{i}.seq": b"1" for i in range(501)}), placement="product")
+            self.assertEqual(self._file_count(), 3001)
+
+    def test_cancelled_upload_cleans_partial_files(self):
+        from modules.molecular_cell.detection_synthesis.upload_tasks import UploadTask
+
+        self._pcr()
+        row = self._one()
+        task = UploadTask(row.id)
+        report = task.progress
+
+        def cancel_after_one(state, done, total):
+            report(state, done, total)
+            if done == 1:
+                task.cancel()
+
+        task.progress = cancel_after_one
+        with tempfile.TemporaryDirectory() as repo, patch.object(get_settings(), "repository_root", Path(repo)):
+            with self.assertRaisesRegex(ValueError, "已取消"):
+                detection.add_archive(self.db, row.id, "seq.zip", _zip_bytes(
+                    {"one.seq": b"1", "two.seq": b"2"}), task=task)
+            self.assertEqual(self._file_count(), 0)
+            self.assertFalse(any(p.is_file() for p in Path(repo).rglob("*")))
+
     def test_archive_rejects_too_many_entries_and_symlinks(self):
         self._pcr()
         row = self._one()
         too_many = io.BytesIO()
         with zipfile.ZipFile(too_many, "w") as archive:
-            for idx in range(2001):
+            for idx in range(detection.MAX_ARCHIVE_ENTRIES + 1):
                 archive.writestr(f".junk_{idx}", b"x")
         with self.assertRaisesRegex(ValueError, "条目过多"):
-            detection._archive_members(too_many.getvalue())
+            detection.add_archive(self.db, row.id, "too-many.zip", too_many.getvalue())
 
         symlink_buf = io.BytesIO()
         with zipfile.ZipFile(symlink_buf, "w") as archive:
@@ -3050,6 +3097,32 @@ class DetectionSaveTests(DbTestCase):
         app.dependency_overrides[routes.get_user_context] = lambda: self.context
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
+
+    def test_task_tracks_owner_and_retries_only_shared_copy(self):
+        from uuid import uuid4
+        from modules.molecular_cell.detection_synthesis import upload_tasks
+
+        actor = SimpleNamespace(id=1, display_name="operator")
+        self.client.app.dependency_overrides[routes.get_current_user] = lambda: actor
+        key = uuid4().hex
+        url = f"/files/tasks/{key}"
+        with tempfile.TemporaryDirectory() as repo, patch.object(
+            get_settings(), "repository_root", Path(repo)
+        ), patch.object(upload_tasks, "SessionLocal", self.Session), patch.object(
+            upload_tasks, "sync_order_to_shared", side_effect=[OSError("offline"), None]
+        ):
+            body = {"order_id": "1", "task_id": key}
+            files = {"file": ("demo.zip", _zip_bytes({"d/file.seq": b"ok"}))}
+            response = self.client.post("/files/upload", data=body, files=files)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.client.get(url).json()["data"]["state"], "sync_failed")
+            actor.id = 2
+            self.assertEqual(self.client.get(url).json()["data"]["state"], "unknown")
+            actor.id = 1
+            self.assertEqual(self.client.post(url + "/retry-sync").status_code, 200)
+            self.assertEqual(self.client.get(url).json()["data"]["state"], "done")
+            self.assertNotEqual(self.client.post("/files/upload", data=body, files=files).status_code, 200)
+            self.assertEqual(len(self.db.scalars(select(MolecularDetectionFile)).all()), 2)
 
     def test_single_save_keeps_legacy_response_and_checks_only_submitted_fields(self):
         legacy = self.client.post("/save", json={"id": 1, "project_abbr": "A"})

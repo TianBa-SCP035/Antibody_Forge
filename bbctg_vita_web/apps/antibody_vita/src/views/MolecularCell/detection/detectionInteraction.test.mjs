@@ -363,7 +363,8 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
 })
 
 test('检测只读用户不出现写操作，终态结题和交接按钮禁用', () => {
-  assert.match(files.template.content, /<div v-if="canEdit"[^>]*>[\s\S]*?<ElUpload/)
+  assert.match(files.template.content, /<div v-if="canEdit"[^>]*>\s*<input ref="files"[^>]*>\s*<input ref="folder"[^>]*webkitdirectory/)
+  assert.match(files.template.content, /<div v-if="canEdit" class="seq-drop"/)
 
   const actionTemplate = actions.template.content
   assert.match(actionTemplate, /:disabled="!canEdit \|\| row\.status === '结题'/)
@@ -1637,4 +1638,32 @@ test('产物详情读取和回写等待长过板多时的解密解析', () => {
   assert.match(source, /saveDetectionWellOverrides[\s\S]*timeout: PRODUCT_TIMEOUT/)
   assert.match(source, /saveDetectionWellTotal[\s\S]*timeout: PRODUCT_TIMEOUT/)
   assert.match(source, /saveDetectionDetectTarget[\s\S]*timeout: PRODUCT_TIMEOUT/)
+})
+
+test('测序附件搜索可按目录区分同名文件，筛选或删除后页码有效', () => {
+  const component = optionsOf(files)
+  const all = Array.from({ length: 201 }, (_, i) => ({
+    original_name: 'read.seq', storage_path: '/upload/pkg/' + String(i).padStart(4, '0') + '.seq',
+  }))
+  const vm = {
+    ...component.data(), ...component.methods, previewId: 9, preview: { files: all },
+    paths: { 200: 'BatchB/read.seq' }, page: 3, $refs: { memberList: { scrollTop: 100 } },
+  }
+  for (const key of ['filteredFiles', 'pageCount', 'currentPage', 'pageFiles']) {
+    Object.defineProperty(vm, key, { get: component.computed[key] })
+  }
+  assert.equal(vm.pageCount, 3)
+  assert.equal(vm.pageFiles.length, 1)
+  vm.search = 'batchb'
+  assert.equal(vm.currentPage, 1)
+  assert.equal(vm.pageFiles[0], all[200])
+  assert.equal(vm.memberDirectory(all[200]), 'BatchB')
+  vm.changePage(1)
+  assert.equal(vm.$refs.memberList.scrollTop, 0)
+  vm.search = 'missing'
+  assert.equal(vm.pageFiles.length, 0)
+  vm.search = ''
+  vm.page = 3
+  all.pop()
+  assert.equal(vm.currentPage, 2)
 })

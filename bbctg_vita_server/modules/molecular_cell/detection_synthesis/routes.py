@@ -1,4 +1,5 @@
 from pathlib import Path
+from uuid import UUID
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile
@@ -19,7 +20,7 @@ from integrations.drm_service import (
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
-from modules.molecular_cell.detection_synthesis import product, service
+from modules.molecular_cell.detection_synthesis import product, service, upload_tasks
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import can_manage, require_module_manage, touches_manage
 from modules.system.audit_routes import audit, audit_quiet, permission_action
@@ -287,6 +288,8 @@ def _require_file_write(context: UserContext, *, product: bool) -> None:
 
 @router.post("/files/upload", dependencies=[require(EDIT_PERMISSION, PAGE_PERMISSION, WORKBENCH_PAGE, audit="上传检测测序文件")])
 def upload_file(
+    background_tasks: BackgroundTasks,
+    task_id: UUID | None = Form(default=None),
     order_id: int = Form(gt=0),
     file: UploadFile = File(...),
     placement: str = Form(default=""),
@@ -295,9 +298,45 @@ def upload_file(
     context: UserContext = Depends(get_user_context),
 ) -> dict:
     _require_file_write(context, product=(placement or "").strip() == "product")
-    return success(service.upload_file(
-        db, order_id, file, uploaded_by=actor_name(current_user), placement=placement,
-    ))
+    if task_id is None or placement.strip() == "product":
+        return success(service.upload_file(
+            db, order_id, file, uploaded_by=actor_name(current_user), placement=placement,
+        ))
+    task = upload_tasks.start(current_user.id, task_id, order_id)
+    try:
+        saved = service.upload_file(db, order_id, file, uploaded_by=actor_name(current_user), task=task)
+    except Exception:
+        task.fail()
+        raise
+    finally:
+        task.schedule(background_tasks)
+    return success(saved)
+
+
+@router.get("/files/tasks/{task_id}", dependencies=[require(EDIT_PERMISSION)])
+def upload_status(task_id: UUID, current_user: SysUser = Depends(get_current_user)) -> dict:
+    task = upload_tasks.lookup(current_user.id, task_id)
+    return success(task.snapshot() if task else {"state": "unknown"})
+
+
+@router.post("/files/tasks/{task_id}/{action}", dependencies=[
+    require(EDIT_PERMISSION, audit="管理测序上传任务")
+])
+def manage_upload(task_id: UUID, action: Literal["cancel", "retry-sync"], background_tasks: BackgroundTasks,
+                  current_user: SysUser = Depends(get_current_user)) -> dict:
+    task = upload_tasks.lookup(current_user.id, task_id)
+    if not task:
+        raise ValueError("上传任务不存在或已经过期")
+    if action == "cancel":
+        task.cancel()
+    else:
+        task.schedule(background_tasks)
+    return success(task.snapshot())
+
+
+@router.get("/files/{file_id}/paths", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE)])
+def archive_paths(file_id: int, db: Session = Depends(get_db)) -> dict:
+    return success(service.archive_paths(db, file_id))
 
 
 @router.post("/files/delete", dependencies=[require(EDIT_PERMISSION, PAGE_PERMISSION, WORKBENCH_PAGE, audit="删除检测测序文件")])

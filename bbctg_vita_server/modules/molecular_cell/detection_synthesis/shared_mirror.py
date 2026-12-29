@@ -13,6 +13,7 @@ import logging
 import re
 import shutil
 import tempfile
+from threading import RLock
 import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -218,9 +219,10 @@ def remove_order_from_shared(order_no: str) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def try_remove_order_from_shared(order_no: str) -> None:
+def try_remove_order_from_shared(order_no: str, order_id: int) -> None:
     try:
-        remove_order_from_shared(order_no)
+        with _mirror_locks[order_id % len(_mirror_locks)]:
+            remove_order_from_shared(order_no)
     except Exception:
         logger.warning("清理共享盘检测单目录失败 order_no=%s", order_no, exc_info=True)
 
@@ -447,12 +449,22 @@ def _plan_order_items(
     return planned
 
 
-def sync_order_to_shared(
+# 同单同步互斥，防止重试与新上传同时改写共享目录清单。
+_mirror_locks = [RLock() for _ in range(64)]
+
+
+def sync_order_to_shared(db: Session, order_id: int, **options) -> Path | None:
+    with _mirror_locks[order_id % len(_mirror_locks)]:
+        return _sync_locked(db, order_id, **options)
+
+
+def _sync_locked(
     db: Session,
     order_id: int,
     *,
     metadata_only: bool = False,
     force: bool = False,
+    progress: Callable[[int, int], None] | None = None,
 ) -> Path | None:
     """把指定检测单同步到共享目录。仅当存在测序文件时建目录，无测序文件时自动清理旧目录。"""
     shared_root = _shared_root()
@@ -527,7 +539,9 @@ def sync_order_to_shared(
         except Exception:
             logger.warning("清理共享盘旧文件失败 path=%s", old_rel, exc_info=True)
 
-    for sync_key, rel_posix, suffix, populate_fn in planned:
+    for index, (sync_key, rel_posix, suffix, populate_fn) in enumerate(planned):
+        if progress:
+            progress(index, len(planned))
         dest = contained_path(target_dir, rel_posix)
         if not force and prev_synced.get(sync_key) == rel_posix and dest.is_file():
             continue

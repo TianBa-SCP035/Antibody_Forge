@@ -537,6 +537,7 @@ export default {
     this.getList()
   },
   mounted() {
+    if (typeof window !== 'undefined') window.addEventListener('vita-sequence-saved', this.onSequenceSaved)
     this.pageActive = true
     if (typeof window !== 'undefined') window.addEventListener('beforeunload', this.onBeforeUnload)
   },
@@ -552,6 +553,7 @@ export default {
     if (typeof window !== 'undefined') window.removeEventListener('beforeunload', this.onBeforeUnload)
   },
   beforeUnmount() {
+    if (typeof window !== 'undefined') window.removeEventListener('vita-sequence-saved', this.onSequenceSaved)
     if (typeof window !== 'undefined') window.removeEventListener('beforeunload', this.onBeforeUnload)
   },
   methods: {
@@ -839,6 +841,10 @@ export default {
     },
     applyOrder(saved, fields = ['status', 'conclusion', 'synthesis_order_id']) {
       this.applySavedFields(saved, fields)
+    },
+    onSequenceSaved(event) {
+      if (!this.pageActive) this.needsReloadOnActivate = true
+      else this.onFilesChange(event.detail)
     },
     onFilesChange(saved) {
       if (!saved?.id || !Array.isArray(saved.files)) return

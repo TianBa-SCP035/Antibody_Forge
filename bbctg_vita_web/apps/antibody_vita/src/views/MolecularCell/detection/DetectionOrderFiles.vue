@@ -3,21 +3,33 @@
     <div class="seq-files-head">
       <div class="seq-files-title-group">
         <h3 class="seq-files-title">测序文件</h3>
-        <span class="seq-files-badge">{{ totalCount }}</span>
+        <span v-if="totalCount" class="seq-files-badge">{{ totalCount }} 份附件</span>
       </div>
       <div v-if="canEdit" class="seq-upload-bar">
-        <span class="seq-upload-tip">支持 zip 或单文件，多次上传并存</span>
-        <ElUpload :show-file-list="false" :disabled="busy" :http-request="uploadArchive">
-          <ElButton size="small" type="primary" plain :loading="busy">上传文件</ElButton>
-        </ElUpload>
+        <input ref="files" hidden type="file" multiple @change="picked" />
+        <input ref="folder" hidden type="file" multiple webkitdirectory @change="picked" />
+        <ElButton v-if="hasTasks" link type="primary" size="small" @click="showTasks">上传任务</ElButton>
       </div>
     </div>
-
-    <div v-if="!groups.archives.length && !groups.loose.length" class="seq-empty">
-      暂无测序文件<template v-if="canEdit">，点击右上角「上传文件」添加压缩包或单文件</template>
+    <div v-if="canEdit" class="seq-drop" :class="{ hover: dragging, 'is-busy': busy }"
+      @dragover.prevent="dragging = !busy" @dragleave.self="dragging = false" @drop.stop.prevent="dropped">
+      <div class="drop-intro">
+        <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 17a5 5 0 0 1 1-9.5A7 7 0 0 1 18.6 8a4.6 4.6 0 0 1 1.4 9" />
+          <path d="M12 21V10m-4 4 4-4 4 4" />
+        </svg>
+        <strong>{{ busy ? '正在处理，请稍候' : dragging ? '松开即可上传' : '拖入文件夹或文件' }}</strong>
+      </div>
+      <div class="drop-actions">
+        <ElButton type="primary" :disabled="busy" @click="$refs.folder.click()">选择文件夹</ElButton>
+        <ElButton :disabled="busy" @click="$refs.files.click()">选择文件 / ZIP</ElButton>
+      </div>
+      <div class="seq-upload-tip"><span>文件夹及散文件自动打包</span><span>每包最多 3000 个文件，解压后不超过 500 MB</span></div>
     </div>
+    <div v-if="!totalCount && !canEdit" class="seq-empty">暂无测序文件</div>
 
-    <div v-else class="seq-list">
+    <div v-if="totalCount" class="seq-list">
       <div v-for="group in groups.archives" :key="group.zip.id" class="seq-item is-archive">
         <div class="seq-item-main">
           <span class="seq-kind-tag is-zip">ZIP</span>
@@ -25,16 +37,16 @@
             type="button"
             class="file-name"
             :title="`点击查看包内文件：${group.zip.original_name}`"
-            @click.stop="previewId = group.zip.id"
+            @click.stop="openArchive(group.zip)"
           >
             {{ group.zip.original_name }}
           </button>
-          <span class="seq-member-chip">{{ group.files.length }} 项</span>
+          <span v-if="group.files.length" class="seq-member-chip">{{ group.files.length }} 个文件</span>
         </div>
         <span class="file-actions">
-          <ElButton link type="primary" @click.stop="previewId = group.zip.id">查看包内</ElButton>
+          <ElButton link type="primary" @click.stop="openArchive(group.zip)">查看</ElButton>
           <ElButton link type="primary" @click.stop="downloadFile(group.zip)">下载</ElButton>
-          <ElButton v-if="canEdit" link type="danger" :disabled="busy" @click.stop="removeFile(group.zip, true)">删除压缩包</ElButton>
+          <ElButton v-if="canEdit" link type="danger" :disabled="busy" @click.stop="removeFile(group.zip, true)">删除</ElButton>
         </span>
       </div>
 
@@ -60,7 +72,7 @@
 
     <ElDialog
       :model-value="Boolean(preview)"
-      width="min(680px, 94vw)"
+      width="min(760px, 94vw)"
       append-to-body
       @update:model-value="previewId = null"
     >
@@ -68,18 +80,26 @@
         <div class="archive-dialog-head">
           <div class="archive-dialog-title">
             <span class="seq-kind-tag is-zip">ZIP</span>
-            <span class="archive-name">{{ preview?.zip.original_name || '压缩包' }}</span>
+            <span class="archive-name" :title="preview?.zip.original_name">{{ preview?.zip.original_name || '压缩包' }}</span>
             <span v-if="preview" class="seq-files-badge">{{ preview.files.length }} 项</span>
           </div>
           <ElButton v-if="preview" size="small" type="primary" plain @click.stop="downloadFile(preview.zip)">下载整包</ElButton>
         </div>
       </template>
       <template v-if="preview">
-        <div v-if="preview.files.length" class="archive-member-list">
-          <div v-for="file in preview.files" :key="file.id" class="seq-item">
+        <div v-if="preview.files.length" class="archive-search">
+          <input v-model="search" type="search" placeholder="搜索文件名或子目录" aria-label="搜索包内文件名或子目录"
+            @input="changePage(1)" />
+          <span aria-live="polite">{{ loadingPaths ? '读取目录中…' : '共 ' + filteredFiles.length + ' 个文件' }}</span>
+        </div>
+        <div v-if="filteredFiles.length" ref="memberList" class="archive-member-list">
+          <div v-for="file in pageFiles" :key="file.id" class="seq-item">
             <div class="seq-item-main">
               <span class="seq-kind-tag" :class="`is-${file.file_kind || 'other'}`">{{ kindLabel(file.file_kind) }}</span>
-              <span class="drawer-readonly" :title="file.original_name">{{ file.original_name }}</span>
+              <div class="member-label" :title="memberPath(file)">
+                <strong class="drawer-readonly">{{ file.original_name }}</strong>
+                <span v-if="memberDirectory(file)">{{ memberDirectory(file) }}</span>
+              </div>
             </div>
             <span class="file-actions">
               <ElButton v-if="canOnlinePreview(file)" link type="primary" @click.stop="openOnlinePreview(file)">预览</ElButton>
@@ -88,7 +108,18 @@
             </span>
           </div>
         </div>
+        <div v-else-if="search.trim()" class="seq-empty">
+          未找到匹配的文件
+          <ElButton link type="primary" @click="search = ''; changePage(1)">清空搜索</ElButton>
+        </div>
         <div v-else class="seq-empty">这个压缩包里没有列出文件</div>
+        <div v-if="pageCount > 1" class="seq-pager">
+          <ElButton size="small" :disabled="currentPage === 1" @click="changePage(currentPage - 1)">上一页</ElButton>
+          <select :value="currentPage" aria-label="跳至指定页" @change="changePage(Number($event.target.value))">
+            <option v-for="n in pageCount" :key="n" :value="n">第 {{ n }} / {{ pageCount }} 页</option>
+          </select>
+          <ElButton size="small" :disabled="currentPage === pageCount" @click="changePage(currentPage + 1)">下一页</ElButton>
+        </div>
       </template>
     </ElDialog>
 
@@ -117,14 +148,16 @@
 </template>
 
 <script>
-import { ElButton, ElDialog, ElMessageBox, ElUpload } from 'element-plus'
+import { ElButton, ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 
+import { captureDrop } from './sequenceFiles'
+import { queue, uploadDetectionFile } from './sequenceQueue'
 import { notifyApiError } from '#/api/errors'
 import {
   deleteDetectionFile,
   detectionFilePreviewUrl,
   downloadDetectionFile,
-  uploadDetectionFile,
+  sequencePaths,
 } from '#/api/molecularDetection'
 import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob } from '#/utils/file-resource'
@@ -144,16 +177,36 @@ function extOf(name) {
 
 export default {
   name: 'DetectionOrderFiles',
-  components: { ElButton, ElDialog, ElUpload, FilePreviewer },
+  components: { ElButton, ElDialog, FilePreviewer },
   props: {
     row: { type: Object, required: true },
     canEdit: Boolean,
   },
   emits: ['files-change'],
   data() {
-    return { busy: false, previewId: null, onlineFile: null, disposed: false, active: true, sessionSeq: 0 }
+    return {
+      dragging: false, paths: {}, page: 1, search: '', loadingPaths: false,
+      busy: false, previewId: null, onlineFile: null, disposed: false, active: true, sessionSeq: 0,
+    }
   },
   computed: {
+    hasTasks() {
+      return queue.tasks.length > 0
+    },
+    filteredFiles() {
+      const files = this.preview?.files || []
+      const term = this.search.trim().toLowerCase()
+      return term ? files.filter(file => this.memberPath(file).toLowerCase().includes(term)) : files
+    },
+    pageCount() {
+      return Math.max(1, Math.ceil(this.filteredFiles.length / 100))
+    },
+    currentPage() {
+      return Math.min(this.page, this.pageCount)
+    },
+    pageFiles() {
+      return this.filteredFiles.slice((this.currentPage - 1) * 100, this.currentPage * 100)
+    },
     groups() {
       return groupDetectionFiles(sequencingFiles(this.row.files))
     },
@@ -183,6 +236,8 @@ export default {
   },
   methods: {
     resetState() {
+      this.dragging = false
+      this.paths = {}
       this.sessionSeq += 1
       this.previewId = null
       this.onlineFile = null
@@ -221,18 +276,64 @@ export default {
         if (seq === this.sessionSeq) this.busy = false
       }
     },
+    showTasks() {
+      queue.folded = false
+    },
+    changePage(n) {
+      this.page = n
+      if (this.$refs.memberList) this.$refs.memberList.scrollTop = 0
+    },
+    memberDirectory(file) {
+      const path = this.memberPath(file)
+      return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    },
+    async openArchive(file) {
+      this.search = ''
+      this.loadingPaths = true
+      this.previewId = file.id
+      this.page = 1
+      this.paths = {}
+      try {
+        const paths = await sequencePaths(file.id)
+        if (this.previewId === file.id) this.paths = paths
+      } catch (error) {
+        if (this.previewId === file.id) notifyApiError(error, { messages: { default: '未能读取目录，当前显示文件名' } })
+      } finally {
+        if (this.previewId === file.id) this.loadingPaths = false
+      }
+    },
+    memberPath(file) {
+      if (!this.paths || !this.previewId || !file.storage_path?.includes('/')) return file.original_name
+      const index = Number(file.storage_path.split('/').pop().split('.')[0])
+      return this.paths[index] || file.original_name
+    },
+    picked(event) {
+      const files = Array.from(event.target.files)
+      event.target.value = ''
+      if (files.length) this.uploadArchive({ file: files })
+    },
+    dropped(event) {
+      this.dragging = false
+      if (this.busy) {
+        ElMessage.warning('当前操作尚未完成，请稍后再拖入文件。')
+        return
+      }
+      const files = captureDrop(event.dataTransfer)
+      if (files.length) this.uploadArchive({ file: files })
+    },
     uploadArchive({ file }) {
       const row = this.row
-      return this.changeFiles(row, () => uploadDetectionFile(row.id, file), '上传失败')
+      return this.changeFiles(row, () => uploadDetectionFile(row.id, file, row.detection_order_id || ('检测单 ' + row.id)), '上传失败')
     },
     async removeFile(file, wholePackage = false) {
       if (!this.canEdit || this.busy) return
       const row = this.row
       const seq = this.sessionSeq
       const title = wholePackage ? '删除压缩包' : '删除文件'
+      const filename = this.preview?.files.includes(file) ? this.memberPath(file) : file.original_name
       const message = wholePackage
         ? `删除 ${file.original_name}？包里列出的文件会一起删掉。`
-        : `删除 ${file.original_name}？`
+        : `删除 ${filename}？`
       try {
         await ElMessageBox.confirm(message, title, { type: 'warning' })
       } catch {
@@ -261,6 +362,7 @@ export default {
 
 <style scoped>
 .seq-files-card {
+  container-type: inline-size;
   margin-top: 12px;
   padding: 12px 14px;
   background: var(--el-bg-color);
@@ -319,17 +421,52 @@ export default {
   border-radius: 999px;
 }
 
-.seq-upload-bar {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.seq-drop {
+  display: grid;
+  justify-items: center;
+  gap: 11px;
+  padding: 16px 10px 12px;
+  border: 1px dashed var(--el-color-primary-light-5);
+  border-radius: 9px;
+  background: linear-gradient(110deg, var(--el-color-primary-light-9), var(--el-bg-color));
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.seq-drop.hover {
+  border-color: var(--el-color-primary);
+  box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+}
+.seq-drop.hover > * { pointer-events: none; }
+.drop-intro, .drop-actions, .archive-search, .seq-pager {
+  display: flex;
   align-items: center;
+  gap: 10px;
 }
-
+.drop-intro { font-size: 14px; color: var(--el-text-color-primary); }
+.upload-icon { width: 24px; height: 24px; color: var(--el-color-primary); }
+.drop-actions { flex-wrap: wrap; justify-content: center; }
+.drop-actions :deep(.el-button) { min-width: 116px; margin: 0; border-radius: 6px; }
 .seq-upload-tip {
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
   font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
 }
+.seq-upload-tip span { display: inline-block; }
+.seq-upload-tip span + span::before { content: ' · '; white-space: pre; }
+.archive-search { margin-bottom: 12px; color: var(--el-text-color-regular); font-size: 13px; }
+.archive-search input, .seq-pager select {
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  background: var(--el-bg-color);
+  color: var(--el-text-color-regular);
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+}
+.archive-search input { flex: 1; }
+.archive-search input:focus, .seq-pager select:focus { outline: 2px solid var(--el-color-primary-light-5); }
+.seq-pager { justify-content: center; margin-top: 12px; }
+.seq-drop + .seq-list { margin-top: 12px; }
 
 .seq-empty {
   padding: 16px 12px;
@@ -349,12 +486,13 @@ export default {
 }
 
 .archive-member-list {
-  max-height: min(58vh, 420px);
+  max-height: min(48vh, 420px);
   padding-right: 4px;
   overflow-y: auto;
 }
 
 .seq-item {
+  flex-shrink: 0;
   display: flex;
   gap: 10px;
   align-items: center;
@@ -463,10 +601,17 @@ export default {
   text-decoration: underline;
 }
 
-.seq-item-main .drawer-readonly {
+.file-actions :deep(.el-button) { margin: 0; font-size: 13px; }
+.member-label {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.member-label span { font-size: 12px; color: var(--el-text-color-secondary); }
+.member-label strong { color: var(--el-text-color-primary); font-weight: 500; }
+.member-label > * {
   min-width: 0;
   overflow: hidden;
-  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -485,6 +630,7 @@ export default {
   gap: 8px;
   align-items: center;
   min-width: 0;
+  max-width: 100%;
 }
 
 .archive-name {
@@ -494,5 +640,19 @@ export default {
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@container (max-width: 430px) {
+  .seq-upload-tip span { display: block; }
+  .seq-upload-tip span + span::before { content: none; }
+}
+@container (max-width: 380px) {
+  .seq-list .seq-item { flex-direction: column; align-items: stretch; gap: 4px; }
+  .seq-list .file-actions { justify-content: flex-end; }
+}
+@media (max-width: 520px) {
+  .archive-member-list .seq-item { flex-direction: column; align-items: stretch; gap: 4px; }
+  .archive-member-list .file-actions { justify-content: flex-end; }
+  .archive-dialog-title { max-width: 100%; }
 }
 </style>

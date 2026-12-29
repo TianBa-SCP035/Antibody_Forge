@@ -14,7 +14,7 @@ import zlib
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from shutil import copyfileobj
-from typing import Any
+from typing import Any, BinaryIO
 
 from fastapi import UploadFile
 from sqlalchemy import and_, case, func, or_, select
@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 from modules.molecular_cell.detection_synthesis.shared_mirror import (
+    _zip_layout,
     decode_zip_filename,
     try_remove_order_from_shared,
     try_sync_order_to_shared,
@@ -116,8 +117,10 @@ ARCHIVE_KIND = "zip"
 ARCHIVE_SUFFIX = ".zip"
 OTHER_KIND = "other"
 RESULT_XLSX_KIND = "result_xlsx"
-MAX_ARCHIVE_ENTRIES = 2000
-MAX_ARCHIVE_FILES = 500
+MAX_ARCHIVE_ENTRIES = 6000
+MAX_ARCHIVE_FILES = 3000
+PRODUCT_ARCHIVE_ENTRIES = 2000
+PRODUCT_ARCHIVE_FILES = 500
 SEQUENCING_UPLOAD_MAX_BYTES = 500 * 1024 * 1024
 _ARCHIVE_CHUNK = 1024 * 1024
 _ALLOWED_COMPRESS = {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
@@ -893,7 +896,7 @@ def delete_order(db: Session, row_id: int) -> dict[str, int]:
             _full_path(storage).unlink(missing_ok=True)
         except ValueError:
             continue
-    try_remove_order_from_shared(deleted_order_no)
+    try_remove_order_from_shared(deleted_order_no, deleted_id)
     return {"id": deleted_id}
 
 
@@ -1046,79 +1049,44 @@ def _member_byte_limit(placement: str | None = None) -> int:
     return SEQUENCING_UPLOAD_MAX_BYTES
 
 
-def _read_capped(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
-    """按小块读出成员。只认存储和 deflate，解压字节一超上限就停。"""
-    if info.compress_type not in _ALLOWED_COMPRESS:
-        raise ValueError("压缩包只接受未加密的普通 zip")
-    if info.flag_bits & 0x1:
-        raise ValueError("不支持加密压缩包")
-    if info.file_size > limit:
-        raise ValueError("超过大小限制")
-    chunks: list[bytes] = []
+def _archive_plan(archive: zipfile.ZipFile, placement: str | None):
+    """先核对目录，再逐项解压。测序附件允许跨目录同名，产物保持原规则。"""
+    product = _is_product_placement(placement)
+    file_limit = PRODUCT_ARCHIVE_FILES if product else MAX_ARCHIVE_FILES
+    entry_limit = PRODUCT_ARCHIVE_ENTRIES if product else MAX_ARCHIVE_ENTRIES
+    if len(archive.infolist()) > entry_limit:
+        raise ValueError(f"压缩包内条目过多，含目录最多 {entry_limit} 项")
+    seen = set()
+    members = []
     total = 0
-    try:
-        with archive.open(info, "r") as handle:
-            while True:
-                piece = handle.read(_ARCHIVE_CHUNK)
-                if not piece:
-                    break
-                total += len(piece)
-                if total > limit:
-                    raise ValueError("压缩包解压后超过大小限制")
-                chunks.append(piece)
-    except ValueError:
-        raise
-    except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError) as exc:
-        raise ValueError("压缩包打不开，请上传 zip") from exc
-    return b"".join(chunks)
-
-
-def _archive_members(content: bytes, placement: str | None = None) -> list[tuple[str, str, bytes]]:
-    """读出压缩包里的文件。认得出的后缀用原类型，其余记 other。不解析内容。"""
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(content))
-    except zipfile.BadZipFile as exc:
-        raise ValueError("压缩包打不开，请上传 zip") from exc
-    uncompressed_limit = _member_byte_limit(placement)
-    members: list[tuple[str, str, bytes]] = []
-    seen: set[str] = set()
-    total = 0
-    with archive:
-        infos = archive.infolist()
-        if len(infos) > MAX_ARCHIVE_ENTRIES:
-            raise ValueError("压缩包内条目过多")
-        for info in infos:
-            if ((info.external_attr >> 16) & 0o170000) == 0o120000:
-                raise ValueError("压缩包内不能包含符号链接")
-            raw_name = decode_zip_filename(info).replace("\\", "/")
-            if info.is_dir() or raw_name.endswith("/"):
-                continue
-            parts = PurePosixPath(raw_name).parts
-            if not parts or raw_name.startswith("/") or ".." in parts:
-                raise ValueError("压缩包里的路径不合法")
-            if _skip_archive_entry(raw_name):
-                continue
-            try:
-                member_name = upload_filename(raw_name)
-            except ValueError as exc:
-                raise ValueError(f"压缩包里的文件名不合法：{PurePosixPath(raw_name).name}") from exc
-            kind = _kind_for_name(member_name)
-            if member_name in seen:
-                raise ValueError(f"压缩包里有重名文件：{member_name}")
-            seen.add(member_name)
-            try:
-                data = _read_capped(archive, info, uncompressed_limit - total)
-            except ValueError as exc:
-                text = str(exc)
-                if text == "超过大小限制" or text == "压缩包解压后超过大小限制":
-                    raise ValueError(f"{member_name} 超过大小限制") from exc
-                raise
-            if not data:
-                raise ValueError(f"{member_name}：文件内容为空")
-            total += len(data)
-            members.append((member_name, kind, data))
-            if len(members) > MAX_ARCHIVE_FILES:
-                raise ValueError(f"压缩包里的文件不能超过 {MAX_ARCHIVE_FILES} 个")
+    for info in archive.infolist():
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            raise ValueError("压缩包内不能包含符号链接")
+        raw = decode_zip_filename(info).replace(chr(92), "/")
+        if info.is_dir() or raw.endswith("/"):
+            continue
+        parts = PurePosixPath(raw).parts
+        if not parts or raw.startswith("/") or ".." in parts or ":" in parts[0]:
+            raise ValueError("压缩包里的路径不合法")
+        if _skip_archive_entry(raw):
+            continue
+        name = upload_filename(raw)
+        key = name if product else "/".join((*parts[:-1], name)).casefold()
+        if key in seen:
+            raise ValueError(f"压缩包里有重名文件：{raw}")
+        seen.add(key)
+        if info.compress_type not in _ALLOWED_COMPRESS:
+            raise ValueError("压缩包只接受未加密的普通 zip")
+        if info.flag_bits & 1:
+            raise ValueError("不支持加密压缩包")
+        if not info.file_size:
+            raise ValueError(f"{name}：文件内容为空")
+        total += info.file_size
+        if total > _member_byte_limit(placement):
+            raise ValueError(f"{name} 超过大小限制")
+        members.append((name, info))
+        if len(members) > file_limit:
+            raise ValueError(f"压缩包里的文件不能超过 {file_limit} 个")
     if not members:
         raise ValueError("压缩包里没有可上传的文件")
     return members
@@ -1131,78 +1099,97 @@ def _package_prefix(zip_storage: str) -> str:
     return path if path.endswith("/") else f"{path}/"
 
 
-def _write_stored(relative: str, content: bytes, written: list[Path]) -> str:
-    storage_path = f"/{relative.lstrip('/')}"
-    path = _full_path(storage_path)
+def _store_stream(relative: str, stream: BinaryIO, written: list[Path], limit: int, task=None):
+    storage = f"/{relative.lstrip('/')}"
+    path = _full_path(storage)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
-    written.append(path)
-    return storage_path
+    size = 0
+    with path.open("xb") as output:
+        written.append(path)
+        while chunk := stream.read(_ARCHIVE_CHUNK):
+            if task:
+                task.check_cancel()
+            size += len(chunk)
+            if size > limit:
+                raise ValueError("压缩包解压后超过大小限制")
+            output.write(chunk)
+    return storage, size
 
 
 def add_archive(
     db: Session,
     order_id: int,
     filename: str,
-    content: bytes,
+    content: bytes | BinaryIO,
     uploaded_by: str | None = None,
     mime_type: str | None = None,
     placement: str | None = None,
+    *,
+    task=None,
 ) -> dict[str, Any]:
-    """存下 zip 或单个文件。zip 里每个文件各记一行，供单独下载。再传一份另记一行，不删上一份。"""
     name = upload_filename(filename)
-    if not content:
+    stream = io.BytesIO(content) if isinstance(content, bytes) else content
+    size = stream.seek(0, 2)
+    stream.seek(0)
+    if not size:
         raise ValueError(f"{name}：文件内容为空")
-    is_archive = Path(name).suffix.lower() == ARCHIVE_SUFFIX
-    members = _archive_members(content, placement) if is_archive else []
-    row = load_order(db, order_id, lock=True)
-    actor = (uploaded_by or "").strip() or None
-    token = secrets.token_hex(8)
-    folder = f"detection_synthesis/{row.detection_order_id}/{token}"
+    limit = _outer_byte_limit(placement)
+    if size > limit:
+        raise ValueError(f"{name}不能超过 {limit // (1024 * 1024)}MB")
+    row = load_order(db, order_id)
+    folder = f"detection_synthesis/{row.detection_order_id}/"
     if _is_product_placement(placement):
-        folder = f"detection_synthesis/{row.detection_order_id}/product/{token}"
+        folder += "product/"
+    folder += secrets.token_hex(8)
     written: list[Path] = []
+    records = []
+    actor = (uploaded_by or "").strip() or None
+    suffix = Path(name).suffix.lower()
+    packed = suffix == ARCHIVE_SUFFIX
     try:
-        if is_archive:
-            db.add(_File(
-                order_id=row.id,
-                file_kind=ARCHIVE_KIND,
-                original_name=name,
-                storage_path=_write_stored(f"{folder}.zip", content, written),
-                mime_type=(mime_type or "").strip() or "application/zip",
-                byte_size=len(content),
-                uploaded_by=actor,
-            ))
-        else:
-            db.add(_File(
-                order_id=row.id,
-                file_kind=_kind_for_name(name),
-                original_name=name,
-                storage_path=_write_stored(f"{folder}{Path(name).suffix.lower()}", content, written),
-                mime_type=(mime_type or "").strip() or None,
-                byte_size=len(content),
-                uploaded_by=actor,
-            ))
-        for index, (member_name, kind, data) in enumerate(members):
-            suffix = Path(member_name).suffix.lower()
-            db.add(_File(
-                order_id=row.id,
-                file_kind=kind,
-                original_name=member_name,
-                storage_path=_write_stored(f"{folder}/{index:04d}{suffix}", data, written),
-                mime_type=None,
-                byte_size=len(data),
-                uploaded_by=actor,
-            ))
+        storage, size = _store_stream(folder + suffix, stream, written, limit, task)
+        records.append(_File(
+            order_id=order_id, file_kind=ARCHIVE_KIND if packed else _kind_for_name(name),
+            original_name=name, storage_path=storage, byte_size=size, uploaded_by=actor,
+            mime_type=(mime_type or "").strip() or ("application/zip" if packed else None),
+        ))
+        if packed:
+            with zipfile.ZipFile(written[0]) as archive:
+                members = _archive_plan(archive, placement)
+                remaining = _member_byte_limit(placement)
+                for index, (member_name, info) in enumerate(members):
+                    if task:
+                        task.progress("saving", index, len(members))
+                    relative = f"{folder}/{index:04d}{Path(member_name).suffix.lower()}"
+                    with archive.open(info) as source:
+                        storage, size = _store_stream(relative, source, written, remaining, task)
+                    remaining -= size
+                    records.append(_File(
+                        order_id=order_id, file_kind=_kind_for_name(member_name),
+                        original_name=member_name, storage_path=storage, byte_size=size, uploaded_by=actor,
+                    ))
+        # 全包写完再锁单，避免解压期间阻塞其他编辑。
+        row = load_order(db, order_id, lock=True)
+        if task:
+            task.committing(len(records) - int(packed))
+        for start in range(0, len(records), 250):
+            db.add_all(records[start:start + 250])
+            db.flush()
         db.commit()
-    except Exception:
+    except Exception as exc:
         db.rollback()
         for path in written:
             path.unlink(missing_ok=True)
+        if packed and len(written) > 1:
+            written[-1].parent.rmdir()
+        if isinstance(exc, (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError)):
+            raise ValueError("压缩包打不开，请上传 zip") from exc
         raise
-    db.refresh(row)
-    if not _is_product_placement(placement):
+    if task:
+        task.progress("saved", task.total, task.total)
+    elif not _is_product_placement(placement):
         try_sync_order_to_shared(db, row.id)
+    db.refresh(row)
     return serialize_rows(db, [row])[0]
 
 
@@ -1212,13 +1199,15 @@ def upload_file(
     upload: UploadFile,
     uploaded_by: str | None = None,
     placement: str | None = None,
+    *,
+    task=None,
 ) -> dict[str, Any]:
     name = upload_filename(upload.filename)
-    content = read_limited(upload, _outer_byte_limit(placement), label=name)
-    return add_archive(
-        db, order_id, name, content,
-        uploaded_by=uploaded_by, mime_type=upload.content_type, placement=placement,
-    )
+    stream = upload.file
+    if not hasattr(stream, "seek"):
+        stream = io.BytesIO(read_limited(upload, _outer_byte_limit(placement), label=name))
+    return add_archive(db, order_id, name, stream, uploaded_by=uploaded_by,
+                       mime_type=upload.content_type, placement=placement, task=task)
 
 
 def delete_file(db: Session, file_id: int) -> dict[str, Any]:
@@ -1243,6 +1232,14 @@ def delete_file(db: Session, file_id: int) -> dict[str, Any]:
     db.refresh(order)
     try_sync_order_to_shared(db, order.id)
     return serialize_rows(db, [order])[0]
+
+
+def archive_paths(db: Session, file_id: int) -> dict[int, str]:
+    record = db.get(_File, file_id)
+    if record is None or record.file_kind != ARCHIVE_KIND:
+        raise NotFoundError(MISSING_FILE)
+    path, _ = file_download(db, file_id)
+    return {idx: "/".join(parts) for idx, parts, _ in _zip_layout(path)}
 
 
 def file_download(db: Session, file_id: int) -> tuple[Path, str]:

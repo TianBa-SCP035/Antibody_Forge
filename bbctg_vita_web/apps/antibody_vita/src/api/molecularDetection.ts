@@ -65,16 +65,30 @@ export function handoffDetectionPlasmid(
   );
 }
 
-export function uploadDetectionFile(orderId: number, file: File, placement?: 'product') {
+export function uploadDetectionFile(orderId: number, file: File, placement?: 'product', task?: { id: string; signal: AbortSignal; onProgress: (event: { loaded: number; total?: number }) => void }) {
   const form = new FormData();
   form.append('order_id', String(orderId));
   form.append('file', file);
   if (placement) form.append('placement', placement);
+  if (task) form.append('task_id', task.id);
   return requestClient.post(`${BASE}/files/upload`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: UPLOAD_TIMEOUT,
+    timeout: task ? 900_000 : UPLOAD_TIMEOUT,
+    signal: task?.signal,
+    onUploadProgress: task?.onProgress,
     ...skipGlobalErrorHandler,
   });
+}
+
+export function sequenceTask(id: string, action?: 'cancel' | 'retry-sync') {
+  const url = `${BASE}/files/tasks/${id}`;
+  return action
+    ? requestClient.post(`${url}/${action}`, {}, skipGlobalErrorHandler)
+    : requestClient.get(url, skipGlobalErrorHandler);
+}
+
+export function sequencePaths(id: number) {
+  return requestClient.get(`${BASE}/files/${id}/paths`, skipGlobalErrorHandler);
 }
 
 export function deleteDetectionFile(id: number) {

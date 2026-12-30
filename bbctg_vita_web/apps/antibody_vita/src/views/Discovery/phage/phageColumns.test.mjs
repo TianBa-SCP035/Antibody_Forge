@@ -12,8 +12,8 @@ import { detectionListSections } from '../../MolecularCell/detection/detectionCo
 import { BUILD_PHAGE_NGS, orderEditorSections } from '../../MolecularCell/library/libraryColumns.js'
 import { EDITOR_SECTIONS } from '../workbench/discoveryColumns.js'
 import {
-  experimentColumns, experimentEditGroups, experimentViewColumns, experimentViewGroups, hasExperiment, libraryColumns, listColumns, phageCodeAlertTitle, phageCodeConflict, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
-  phageDraft, phageFileDraft, phageGroups, phageHeaderColumns, phagePayload, phageRow, phageRows,
+  experimentColumns, experimentEditGroups, hasExperiment, libraryColumns, listColumns, phageCodeAlertTitle, phageCodeConflict, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
+  phageDraft, phageFileDraft, phageGroups, phageHandoffFields, phageHandoffOptions, phageHeaderColumns, phageListRows, phagePayload, phageQuickFilterDefaults, phageRow, phageRows,
   phageStatusStats, phageStatusView, removedFileIndices, sourceColumns, splitProjectStatus,
 } from './phageColumns.ts'
 
@@ -110,7 +110,14 @@ test('噬菌体表单保留产生数据字段，列表按来源、建库、实�
     'NGS样品浓度（ng/ul）', '交接日期', '项目运行状态',
   ])
   assert.deepEqual(sourceColumns.map(c => c.label), ['来源', '靶点', '靶点类型', 'PM', '小鼠品系', '剖鼠日期'])
-  assert.deepEqual(listColumns.map(c => c.label), ['噬菌体实验号', '靶点', '靶点类型', 'PM', '小鼠品系', '剖鼠日期'])
+  assert.deepEqual(listColumns.map(c => c.label), [
+    '项目编号', '靶点', '靶点类型', 'PM', '小鼠品系', '剖鼠日期',
+    '建库编号', '有效库容', '建库完成时间',
+    '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
+    '检测阳性率', '检测质控', '项目运行状态', '质控', '备注',
+    'NGS样品批次', 'NGS样品浓度（ng/ul）', '交接日期', '送测样品名称', '送测日期',
+  ])
+  assert.equal(phageHeaderColumns.project_code.label, '项目编号')
   assert.deepEqual(libraryColumns.map(c => c.label), ['建库编号', '有效库容', '建库完成时间'])
   assert.deepEqual(experimentColumns.map(c => c.label), [
     '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
@@ -134,16 +141,17 @@ test('详情按基本、小鼠、建库、淘洗分组，补充字段取当前�
   const [group] = grouped([{ id: 1, project_code: 'P1', library_code: 'L1', panning_antigen: '甲' }])
   assert.equal(group.phage_code, '')
   assert.equal(grouped([{ id: 2, project_code: 'P2', phage_code: 'EXP-2' }])[0].phage_code, 'EXP-2')
-  const sections = phageDetailSections(EDITOR_SECTIONS, group)
+  const [detail] = phageListRows(group)
+  const sections = phageDetailSections(EDITOR_SECTIONS, detail)
   assert.equal(sections[0].fields.find(field => field.key === 'project_code').label, '来源')
   assert.equal(EDITOR_SECTIONS[0].fields.find(field => field.key === 'project_code').label, '项目编号')
-  assert.deepEqual(sections.map(section => section.title), ['基本信息', '小鼠信息', '筛选信息', '日程信息', '建库信息 1', '淘洗信息 1.1'])
+  assert.deepEqual(sections.map(section => section.title), ['基本信息', '小鼠信息', '筛选信息', '日程信息', '建库信息', '淘洗信息'])
   for (const [index, title] of ['项目', '小鼠', '筛选', '日程'].entries()) {
     const expected = EDITOR_SECTIONS.find(section => section.title === title).fields
     assert.deepEqual(sections[index].fields.filter(field => field.workbench).map(field => field.key),
       expected.map(field => field.key))
   }
-  const local = phageDetailSections([], group)
+  const local = phageDetailSections([], detail)
   assert.deepEqual(local.map(section => section.fields.map(field => field.label)), [
     ['靶点类型'], ['剖鼠日期', '实验类型', '目标', '项目等级'], ['建库编号', '有效库容', '建库完成时间'],
     ['噬菌体实验号', '淘洗抗原', '淘洗时间', '淘洗投入产出', '检测阳性率', '检测质控', '项目运行状态'],
@@ -159,26 +167,39 @@ test('详情按基本、小鼠、建库、淘洗分组，补充字段取当前�
   assert.equal(phageDetailValue({ target_codes: [] }, 'target_codes'), '—')
 })
 
-test('同来源按建库顺序列出各自的淘洗记录，交接快照覆盖建库值但保留对应实验', () => {
+test('详情只显示当前行的建库和淘洗，缺建库或淘洗时不借用同来源的其他记录', () => {
   const [group] = grouped([
-    { id: 1, project_code: 'P1', library_code: 'L1', phage_code: 'A', panning_antigen: '甲' },
-    { id: 2, project_code: 'P1', library_code: 'L2', phage_code: 'B', panning_antigen: '乙' },
-    { id: 3, project_code: 'P1', library_code: 'L1', phage_code: 'C', panning_antigen: '丙' },
-    { id: 4, project_code: 'P1', phage_code: 'D', panning_antigen: '丁' },
+    phageRow({ id: 1, project_code: 'P1', library_code: 'L1', phage_code: 'A', panning_antigen: '甲',
+      files: { detection_qc: ['甲.pdf'] } }),
+    { id: 2, project_code: 'P1', library_code: 'L2', phage_code: 'A', panning_antigen: '乙' },
+    phageRow({ id: 3, project_code: 'P1', library_code: 'L1', phage_code: 'A', panning_antigen: '丙',
+      files: { detection_qc: ['丙.pdf', '附件.zip'] } }),
+    { id: 4, project_code: 'P1', phage_code: 'A', panning_antigen: '丁' },
     { id: 5, project_code: 'P1' },
   ], [], { 1: [
     { id: 7, library_code: 'L1', effective_library_size: '交接值', library_completed_at: '2026-12-21' },
     { id: 8, library_code: 'L3', effective_library_size: '', library_completed_at: '' },
   ] })
-  const sections = phageDetailSections([], group)
-  assert.deepEqual(sections.map(section => section.title), [
-    '基本信息', '小鼠信息', '建库信息 1', '淘洗信息 1.1 · A', '淘洗信息 1.2 · C',
-    '建库信息 2', '淘洗信息 2.1 · B', '建库信息 3', '未关联建库的淘洗信息 1 · D',
+  const [first, second, otherLibrary, emptyLibrary, unassigned] = phageListRows(group)
+  const details = row => phageDetailSections([], row).slice(2)
+  assert.deepEqual(details(second).map(section => section.title), ['建库信息', '淘洗信息 · A'])
+  assert.equal(details(second)[0].data.effective_library_size, '交接值')
+  assert.deepEqual(
+    [first, second, otherLibrary].map(row => details(row).map((section, index) => (
+      section.data[index ? 'panning_antigen' : 'library_code']
+    ))),
+    [['L1', '甲'], ['L1', '丙'], ['L2', '乙']],
+  )
+  assert.deepEqual([first, second].map(row => phageDetailValue(details(row)[1].data, 'detection_qc')), ['甲.pdf', '丙.pdf、附件.zip'])
+  assert.deepEqual(details(emptyLibrary).map(section => [section.title, section.data.library_code, section.emptyPanning]), [
+    ['建库信息', 'L3', true],
   ])
-  assert.equal(sections[2].data.effective_library_size, '交接值')
-  assert.equal(sections[7].emptyPanning, true)
-  assert.deepEqual(sections.filter(section => section.mark === false).map(section => section.data.panning_antigen),
-    ['甲', '丙', '乙', '丁'])
+  assert.deepEqual(details(unassigned).map(section => [section.title, section.data.panning_antigen]), [
+    ['未关联建库的淘洗信息 · A', '丁'],
+  ])
+  const { sources } = asTables([{ id: 9, project_code: 'P9' }])
+  const [sourceOnly] = phageListRows(phageGroups(sources, [], [], { 9: { library_code: '未交接预览' } })[0])
+  assert.deepEqual(details(sourceOnly), [])
 })
 
 function phagePage(api = {}) {
@@ -186,7 +207,7 @@ function phagePage(api = {}) {
   const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
   const source = descriptor.template.content
   assert.deepEqual(compileTemplate({ filename, id: filename, source }).errors, [])
-  assert.match(source, /column\.field === 'phage_code' && row\.phage_code"[^>]*@click\.stop="toggleDetail\(row\.source\)"/)
+  assert.match(source, /row\.values\[column.field\]"[^>]*@click\.stop="toggleDetail\(row\)"/)
   assert.doesNotMatch(source, /v-for="column in sourceColumns"/)
   assert.match(source, /<WorkbenchDrawer\b[^>]*:row="detailRow"/)
   const { scriptAst } = compileScript(descriptor, { id: filename })
@@ -194,61 +215,27 @@ function phagePage(api = {}) {
   const section = name => {
     const node = options.find(item => item.key.name === name).value
     return runInNewContext(`(${descriptor.script.content.slice(node.start, node.end)})`, {
-      phageRows, phageGroups, phageStatusStats, phageStatusView, libraryColumns, phageColumnValues, phageDetailSections, EDITOR_SECTIONS, sourceColumns, ...api,
+      phageRows, phageGroups, phageListRows, phageHandoffFields, phageStatusStats, phageStatusView, libraryColumns, phageColumnValues, phageDetailSections, EDITOR_SECTIONS, sourceColumns, ...api,
     })
   }
   return section
 }
 
-test('主表显示条数和操作，文库弹窗与产生数据整页分别展示明细和附件', () => {
+test('主表横向展示实际数据，操作列只保留详情、编辑、交接', () => {
   const { descriptor } = parse(readFileSync(new URL('PhageList.vue', import.meta.url), 'utf8'))
   const template = descriptor.template.content
   const main = template.match(/<WorkbenchTableCard[\s\S]*?<\/WorkbenchTableCard>/)[0]
-  assert.match(main, /文库构建数据.*噬菌体产生数据/)
-  assert.match(main, /@click\.stop="openGroup\(row.key, mode\)"[\s\S]*row\[mode.key\]\.length/)
-  assert.match(main, /label="操作"[\s\S]*详情[\s\S]*编辑[\s\S]*交接/)
-  assert.doesNotMatch(main, /删除/)
+  assert.match(main, /:data="tableRows"[\s\S]*v-for="column in listColumns"/)
+  assert.match(main, /download\(row.experiment.id, column.field, index, name\)/)
+  const actions = main.match(/<ElTableColumn[^>]*label="操作"[\s\S]*?<\/ElTableColumn>/)[0]
+  assert.deepEqual([...actions.matchAll(/<ElButton\b[^>]*>\s*([^<]+?)\s*<\/ElButton>/g)].map(([, label]) => label), ['详情', '编辑', '交接'])
+  assert.doesNotMatch(actions, /ElDropdown|openGroup/)
+  assert.doesNotMatch(template, /activeGroup|experimentView|libraryDrafts|experimentDrafts/)
+  const methods = phagePage()('methods')
+  for (const name of ['openGroup', 'saveLibraryDrafts', 'saveExperiment', 'relocateExperiment', 'confirmExperimentHandoff', 'confirmExperimentDelete', 'confirmSourceDelete']) {
+    assert.equal(methods[name], undefined)
+  }
   assert.doesNotMatch(main, /记录展开|type="expand"|expand-row-keys|openForm\(row, true\)/)
-  const dialog = template.match(/<ElDialog\s+:model-value="!!activeGroup"[\s\S]*?<\/ElDialog>/)[0]
-  assert.match(dialog, /libraryDrafts/)
-  assert.match(dialog, /addLibraryDraft/)
-  assert.match(dialog, /saveLibraryDrafts/)
-  assert.match(dialog, /removeLibraryDraft/)
-  const view = template.match(/<div v-else class="phage-view">[\s\S]*?(?=<ElDialog\s+:model-value="!!activeGroup")/)[0]
-  assert.match(view, /experimentSections/)
-  assert.match(view, /entry.flat/)
-  assert.match(view, /addExperimentDraft/)
-  assert.match(view, /startExperimentEdit/)
-  assert.match(view, /startExperimentDrag/)
-  assert.match(view, /dropExperimentOnLibrary/)
-  assert.match(view, /dropExperimentOnSource/)
-  assert.match(view, /挂到当前来源下/)
-  assert.match(view, /!entry.flat && editingExperimentId !== row.id/)
-  assert.match(view, /文库构建数据[\s\S]*libraryColumns[\s\S]*噬菌体产生数据[\s\S]*experimentViewGroups\(row.project_status\)/)
-  assert.match(view, /experimentEditGroups/)
-  assert.match(view, /download\(row.id, column.field, index, name\)/)
-  assert.match(view, /返回列表/)
-  assert.match(view, /class="phage-record-actions"[\s\S]*confirmExperimentHandoff\(row\)[\s\S]*>交接<[\s\S]*confirmExperimentDelete\(row\)[\s\S]*>删除</)
-  assert.match(view, /class="phage-view-actions"[\s\S]*confirmSourceDelete[\s\S]*>删除</)
-  assert.deepEqual(experimentViewColumns('进行中').map(column => column.label), [
-    '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
-    '检测阳性率', '检测质控', '项目运行状态', '质控', '备注',
-  ])
-  assert.deepEqual(experimentViewGroups('进行中').map(group => [group.label, group.columns.map(column => column.label)]), [
-    ['基础数据', [
-      '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
-      '检测阳性率', '检测质控', '项目运行状态', '质控', '备注',
-    ]],
-  ])
-  assert.deepEqual(experimentViewGroups('项目结题-送测单克隆').map(group => group.label), ['基础数据', '送测'])
-  assert.deepEqual(experimentViewGroups('项目结题-送测单克隆').at(-1).columns.map(column => column.label),
-    ['送测样品名称', '送测日期'])
-  assert.deepEqual(experimentViewGroups('项目结题-送测NGS').map(group => group.label), ['基础数据', 'NGS'])
-  assert.deepEqual(experimentViewGroups('项目结题-送测NGS').at(-1).columns.map(column => column.label),
-    ['NGS样品批次', 'NGS样品浓度（ng/ul）', '交接日期'])
-  assert.deepEqual(experimentViewGroups('项目结题-送测单克隆、项目结题-送测NGS').map(group => group.label),
-    ['基础数据', 'NGS', '送测'])
-  assert.equal(experimentViewColumns('项目结题').some(column => column.field === 'submit_sample_name'), false)
   assert.deepEqual(experimentEditGroups().map(group => [group.label, group.columns.map(column => column.label)]), [
     ['基础数据', [
       '噬菌体实验号', '实验类型', '目标', '项目等级', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
@@ -287,7 +274,7 @@ function editDialog(group, api = {}) {
 
 test('编辑打开完整来源，追加行只属于所选文库，保存后条数和抽屉同步', async () => {
   const main = readFileSync(new URL('PhageList.vue', import.meta.url), 'utf8')
-  assert.match(main, /@click\.stop="editGroup\(row\)"/)
+  assert.match(main, /@click\.stop="editGroup\(row\.source\)"/)
   assert.match(main, /@click="editGroup\(detailRow\)"/)
   assert.doesNotMatch(main, /openForm\(row\)/)
   const page = phagePage({ phageRow })
@@ -300,22 +287,24 @@ test('编辑打开完整来源，追加行只属于所选文库，保存后条�
       { id: 3, project_code: 'P1', target_name: '乙', library_code: 'L3', files: {} },
     ]),
   }
-  Object.defineProperty(vm, 'detailIndex', { get: page('computed').detailIndex })
+  for (const key of ['tableRows', 'detailIndex', 'detailEntry']) {
+    Object.defineProperty(vm, key, { get: page('computed')[key] })
+  }
   vm.getList()
   assert.equal(vm.groups[0].builds.length, 2)
   assert.deepEqual(vm.groups[0].records.map(row => row.id), [5, 4])
-  vm.editGroup(vm.rows[0])
+  vm.editGroup(vm.tableRows[0].source)
   const single = {
     ...page('methods'), canEdit: true, upload: {}, createVisible: false, closeHeaderMenu() {}, buildQuery() { return this.listQuery },
     listQuery: { page: 1, limit: 20 }, ...asTables([{ id: 9, project_code: 'P9', target_name: '乙', files: {} }]),
   }
   single.getList()
-  single.editGroup(single.rows[0])
+  single.editGroup(single.groups[0].source)
   assert.equal(single.editingGroup.records[0].id, 9)
   assert.equal(single.createVisible, false)
   vm.listQuery.field_filters = []
   vm.getList()
-  vm.detailId = 5
+  vm.toggleDetail(vm.tableRows.find(row => row.experiment?.id === 4))
   const calls = []
   const editor = editDialog(vm.editingGroup, {
     updatePhageRecord: async data => {
@@ -343,7 +332,8 @@ test('编辑打开完整来源，追加行只属于所选文库，保存后条�
   assert.deepEqual(JSON.parse(calls[0].get('payload')), { owner: '新值' })
   assert.equal(calls[1].has('record_id'), false)
   assert.equal(Number(JSON.parse(calls[1].get('payload')).library_id), vm.groups[0].builds.find(build => build.library_code === 'L2').id)
-  assert.equal(vm.detailId, 5)
+  assert.equal(vm.detailEntry.experiment.id, 4)
+  assert.equal(vm.detailEntry.values.owner, '新值')
   assert.equal(vm.groups[0].records.length, 3)
   assert.equal(vm.groups[0].builds.length, 2)
   assert.deepEqual(vm.groups[0].builds.find(build => build.library_code === 'L2').records.map(row => row.id), [4, 6])
@@ -426,17 +416,14 @@ test('产生数据按记录先后排列，新增在末尾，删除后后面的�
       { id: 2, project_code: 'P1', library_code: 'L1', phage_code: 'B', files: {} },
     ]),
   }
-  Object.defineProperty(vm, 'experimentView', { get: page('computed').experimentView })
+  const listedIds = () => Array.from(vm.groups[0].displayRows, row => row.experiment.id)
   vm.getList()
-  vm.openGroup(vm.groups[0].key, { key: 'experiments' })
-  assert.deepEqual(vm.experimentView.experiments.map(row => row.id), [1, 2, 3])
+  assert.deepEqual(listedIds(), [1, 2, 3])
   vm.applyEdits([{ id: 4, source_id: vm.sources[0].id, library_id: vm.libraries[0].id, project_code: 'P1', library_code: 'L1', phage_code: 'D', files: {} }])
-  vm.openGroup(vm.groups[0].key, { key: 'experiments' })
-  assert.deepEqual(vm.experimentView.experiments.map(row => row.id), [1, 2, 3, 4])
+  assert.deepEqual(listedIds(), [1, 2, 3, 4])
   vm.records = vm.records.filter(row => row.id !== 2)
   vm.getList()
-  vm.openGroup(vm.groups[0].key, { key: 'experiments' })
-  assert.deepEqual(vm.experimentView.experiments.map(row => row.id), [1, 3, 4])
+  assert.deepEqual(listedIds(), [1, 3, 4])
 })
 
 test('同来源多文库、同文库多条记录在同页，状态命中一条时展示完整来源', () => {
@@ -450,32 +437,64 @@ test('同来源多文库、同文库多条记录在同页，状态命中一条�
       { id: 4, project_code: 'P1', library_code: 'L1', mouse_strain: '另一批' },
     ]),
   }
-  Object.defineProperty(vm, 'activeGroup', { get: page('computed').activeGroup })
-  Object.defineProperty(vm, 'experimentView', { get: page('computed').experimentView })
   vm.getList()
   assert.equal(vm.total, 2)
   const [group] = vm.groups
   assert.deepEqual(group.builds.map(item => item.library_code), ['L1', 'L2'])
   assert.equal(group.builds[0].effective_library_size, '新值')
-  assert.deepEqual(group.entries.map(item => item.records.map(row => row.id)), [[1, 3], [2]])
+  assert.deepEqual(Array.from(group.displayRows, row => row.experiment.id), [1, 3, 2])
   assert.equal(vm.records[2].effective_library_size, '新值')
   vm.openForm()
   assert.equal(vm.createVisible, true)
-  vm.openGroup(group.key, { key: 'builds' })
-  assert.equal(vm.activeGroup[vm.groupDialog.mode.key].length, 2)
-  vm.groupDialog = null
-  assert.equal(vm.activeGroup, null)
-  vm.openGroup(group.key, { key: 'experiments' })
-  assert.equal(vm.experimentView.experiments.length, 3)
-  assert.equal(vm.groupDialog, null)
   vm.getList(2)
-  assert.equal(vm.experimentViewKey, null)
-  assert.equal(vm.rows[0].id, 4)
+  assert.equal(vm.groups[0].source.id, 4)
   vm.listQuery.field_filters = [{ field: 'project_status', values: ['进行中'] }]
   vm.getList(1)
   assert.equal(vm.total, 1)
   assert.deepEqual(vm.groups[0].records.map(row => row.id), [1, 3, 2])
   assert.deepEqual(vm.groups[0].builds.map(item => item.library_code), ['L1', 'L2'])
+})
+
+test('主表按真实关联展开，同库多条分行，保留没有下级数据的来源和文库', () => {
+  const page = phagePage()
+  const vm = {
+    ...page('methods'), listQuery: { page: 1, limit: 1 }, buildQuery() { return this.listQuery },
+    ...asTables([
+      { id: 1, project_code: 'P1', target_name: '靶点甲', library_code: 'L1', owner: '甲', files: { detection_qc: ['同名.pdf'] } },
+      { id: 2, project_code: 'P1', target_name: '靶点甲', library_code: 'L1', owner: '乙', files: { detection_qc: ['同名.pdf'] } },
+      { id: 3, project_code: 'P1', target_name: '靶点甲', library_code: 'L2', owner: '丙' },
+      { id: 4, project_code: 'P1', target_name: '靶点甲', library_code: 'L3' },
+      { id: 5, project_code: 'P1', target_name: '靶点甲', phage_code: 'A', remark: '未关联建库' },
+      { id: 6, project_code: 'P2' },
+    ]),
+    orderViews: { 6: { library_code: '未写入文库表的预览' } },
+  }
+  const tableRows = page('computed').tableRows.bind(vm)
+  vm.getList()
+  const rows = tableRows()
+  assert.equal(vm.total, 2)
+  assert.deepEqual(Array.from(rows, row => row.values.project_code), Array(5).fill('P1'))
+  assert.deepEqual(Array.from(rows, row => [row.values.library_code, row.experiment?.id]), [
+    ['L1', 1], ['L1', 2], ['L2', 3], ['L3', undefined], ['', 5],
+  ])
+  assert.ok(rows.every(row => row.source.id === 1))
+  assert.equal(new Set(rows.map(row => row.key)).size, 5)
+  assert.equal(rows[1].values.detection_qc, '同名.pdf')
+  vm.getList(2)
+  assert.deepEqual(Array.from(tableRows(), row => [row.values.project_code, row.values.library_code, row.experiment]), [
+    ['P2', '', undefined],
+  ])
+
+  vm.listQuery.field_filters = [{ field: 'library_code', values: ['L2'] }, { field: 'owner', values: ['乙'] }]
+  vm.getList(1)
+  assert.equal(vm.total, 0)
+  assert.deepEqual(vm.fetchHeaderValues({ ...vm.listQuery, field: 'owner' }).items.map(item => item.value), ['丙'])
+  for (const [code, id] of [['L2', 3], ['L3', undefined], ['', 5]]) {
+    vm.listQuery.field_filters = [{ field: 'library_code', values: [code] }]
+    vm.getList(1)
+    assert.deepEqual(Array.from(tableRows(), row => row.experiment?.id), [id])
+    assert.equal(vm.total, code ? 1 : 2)
+  }
 })
 
 test('交接文库可独立筛选，同编号只显示一次，不增加来源和噬菌体实验', () => {
@@ -507,7 +526,7 @@ test('来源缺失不合并，未编号文库独立展示，无建库信息仍�
   ])
   assert.equal(groups.length, 3)
   assert.equal(groups[2].builds.length, 2)
-  assert.equal(groups[2].entries.length, 2)
+  assert.deepEqual(phageListRows(groups[2]).map(row => row.values.effective_library_size), ['A', 'B'])
   assert.equal(groups[2].experiments.length, 0)
   assert.deepEqual(groups[2].records.map(row => row.id), [])
 })
@@ -540,53 +559,69 @@ test('无权限不请求工作台，快速切行不会展示上一条返回的�
   assert.equal(vm.workbenchData, null)
 })
 
-test('只读用户也可通过操作列详情与来源编号切换同一抽屉', () => {
+test('只读用户也可通过操作列详情打开和关闭当前展开行的抽屉', () => {
   const { descriptor } = parse(readFileSync(new URL('PhageList.vue', import.meta.url), 'utf8'))
   const actions = descriptor.template.content.match(/<ElTableColumn[^>]*label="操作"[\s\S]*?<\/ElTableColumn>/)[0]
   const detail = actions.slice(0, actions.indexOf('</ElButton>'))
   assert.doesNotMatch(detail, /v-if=|:disabled=/)
   assert.match(detail, /@click\.stop="toggleDetail\(row\)"[^>]*>\s*详情\s*$/)
-  const vm = { ...phagePage()('methods'), detailId: null }
-  const row = { id: 4, project_code: '' }
+  const vm = { ...phagePage()('methods'), detailKey: null }
+  const row = { key: '4:source:empty', source: { id: 4, project_code: '' } }
   vm.toggleDetail(row)
-  assert.equal(vm.detailId, row.id)
+  assert.equal(vm.detailKey, row.key)
   vm.toggleDetail(row)
-  assert.equal(vm.detailId, null)
+  assert.equal(vm.detailKey, null)
 })
 
-test('点击来源按主表行打开抽屉，上一条和下一条跳过同来源明细，跟随排序、编辑和筛选', () => {
-  const section = phagePage()
+test('详情导航跟随展开行、排序和筛选，空建库补录后保持在同一建库', () => {
+  const section = phagePage({ phageRow })
   const vm = {
-    ...section('methods'), detailId: null, listQuery: { page: 1, limit: 2 },
+    ...section('methods'), detailKey: null, listQuery: { page: 1, limit: 2 },
     ...asTables([
-      { id: 1, project_code: 'P1', library_code: 'L1' }, { id: 2, project_code: 'P1', library_code: 'L2' },
+      { id: 1, project_code: 'P1', library_code: 'L1', panning_antigen: '甲' },
+      { id: 2, project_code: 'P1', library_code: 'L2' },
       { id: 3, project_code: 'P2', library_code: 'L3' },
     ]),
     buildQuery() { return this.listQuery },
   }
-  const { detailIndex, detailRow, detailSections } = section('computed')
-  Object.defineProperties(vm, { detailIndex: { get: detailIndex }, detailRow: { get: detailRow } })
+  const computed = section('computed')
+  for (const key of ['tableRows', 'detailIndex', 'detailEntry', 'detailRow', 'detailSections']) {
+    Object.defineProperty(vm, key, { get: computed[key] })
+  }
+  const library = () => vm.detailSections.find(section => section.title === '建库信息').data.library_code
   vm.getList()
-  vm.toggleDetail(vm.rows[0])
+  vm.toggleDetail(vm.tableRows[0])
   assert.equal(vm.detailRow.id, 1)
-  assert.deepEqual(detailSections.call(vm).slice(2).map(section => section.data.library_code), ['L1', 'L2'])
+  assert.equal(library(), 'L1')
+  vm.shiftDetail(1)
+  assert.equal(vm.detailRow.id, 1)
+  assert.equal(library(), 'L2')
+  assert.equal(vm.detailEntry.experiment, undefined)
+  vm.applyEdits([{
+    id: 4, source_id: 1, library_id: vm.detailEntry.library.id, panning_antigen: '新值', files: {},
+  }])
+  assert.equal(library(), 'L2')
+  assert.equal(vm.detailEntry.experiment.id, 4)
   vm.shiftDetail(1)
   assert.equal(vm.detailRow.id, 3)
-  assert.deepEqual(detailSections.call(vm).slice(2).map(section => section.data.library_code), ['L3'])
+  assert.equal(library(), 'L3')
   vm.shiftDetail(1)
   assert.equal(vm.detailRow.id, 3)
-  vm.toggleDetail(vm.rows[1])
+  vm.toggleDetail(vm.tableRows[2])
   assert.equal(vm.detailRow, null)
-  vm.toggleDetail(vm.rows[0])
+  vm.toggleDetail(vm.tableRows[0])
   vm.sources[0] = { ...vm.sources[0], project_code: 'P3' }
   Object.assign(vm.listQuery, { sort_field: 'project_code', sort_dir: 'desc' })
   vm.getList()
   assert.equal(vm.detailRow.project_code, 'P3')
+  assert.equal(library(), 'L1')
+  vm.shiftDetail(1)
+  assert.equal(library(), 'L2')
   vm.shiftDetail(1)
   assert.equal(vm.detailRow.id, 3)
   vm.listQuery.field_filters = [{ field: 'project_code', values: ['P1'] }]
   vm.getList()
-  assert.equal(vm.detailId, null)
+  assert.equal(vm.detailKey, null)
   assert.equal(vm.detailRow, null)
 })
 
@@ -623,181 +658,133 @@ test('项目运行状态使用固定的五个选项，编辑只能单选', () =>
   assert.deepEqual(matched.map(row => row.project_code), ['B', 'C'])
 })
 
-test('操作列不使用文本省略号，主表交接只确认交接到噬菌体展示', () => {
+test('操作列不使用文本省略号，有交接权限才显示交接弹窗入口', () => {
   const { descriptor } = parse(readFileSync(new URL('PhageList.vue', import.meta.url), 'utf8'))
   const actions = descriptor.template.content.match(/<ElTableColumn[^>]*label="操作"[\s\S]*?<\/ElTableColumn>/)?.[0]
   assert.match(actions, /:show-overflow-tooltip="false"/)
-  assert.match(actions, /class="phage-actions"[\s\S]*编辑[\s\S]*v-if="canHandoff"[\s\S]*confirmDisplayHandoff\(row\)[\s\S]*交接/)
-  assert.doesNotMatch(actions, /canCreate|删除/)
-  assert.doesNotMatch(descriptor.template.content, /噬菌体NGS|检测与合成|displayPreview|handoffRecord/)
+  assert.match(actions, /class="phage-actions"[\s\S]*编辑[\s\S]*v-if="canHandoff"[\s\S]*openHandoff\(row\)[\s\S]*交接/)
+  assert.doesNotMatch(actions, /canCreate|删除|recordCount/)
+  const dialog = descriptor.template.content.match(/<ElDialog\s+:model-value="!!handoffRow && canHandoff"[\s\S]*?<\/ElDialog>/)[0]
+  assert.match(dialog, /v-model="handoffTarget"[\s\S]*v-for="option in phageHandoffOptions"[\s\S]*v-for="field in handoffFields"/)
+  assert.match(dialog, /仅预览[\s\S]*@click="closeHandoff"[\s\S]*@click="confirmHandoff"/)
   assert.match(descriptor.styles.map(style => style.content).join(''), /\.phage-actions\s*\{[^}]*flex-wrap:\s*wrap/)
 })
 
-test('展示页删除来源须授权和确认，成功后回到列表并回退空页', async () => {
-  const calls = []
-  const prompts = []
-  let confirmed = false
-  const section = phagePage({
-    PHAGE_PAGE: 'page', PHAGE_DELETE: 'delete', phageRow,
-    hasAccessCode: (user, code) => user.includes(code),
-    ElMessageBox: { confirm: async message => {
-      prompts.push(message)
-      if (!confirmed) throw new Error('cancel')
-      return 'confirm'
-    } },
-    deletePhageRecord: async (id, body) => {
-      calls.push([id, body])
-      if (calls.length === 1) throw new Error('conflict')
-      return { removed_ids: [id], updated: [] }
+test('交接三种去向显示各自字段，当前行没有产生数据时不借用同来源的其他行', () => {
+  const source = { project_code: 'P2', target_name: '靶点甲', target_type: '蛋白', pm: 'PM甲', mouse_strain: '品系甲', harvest_date: '2026-01-02' }
+  const [group] = grouped([
+    {
+      ...source, id: 2, library_code: 'L1', ngs_date: '2026-02-03', ngs_batch: 'B1', ngs_concentration: 0,
+      positive_rate: '10%', files: { sequencing_qc: ['质控1.txt', '质控2.txt'] }, ngs_qc: '旧质控',
+      submit_sample_name: '样品甲', submit_date: '2026-03-04', remark: '备注甲',
     },
-    ElMessage: { success() {} },
-  })
-  const row = { id: 2, project_code: 'P1', revision: 'v2' }
-  const vm = {
-    ...section('methods'), deleting: null, loading: false, userStore: { userInfo: ['page'] },
-    ...asTables([{ id: 1, project_code: 'P2' }, row]), experimentViewKey: null, detailId: 2,
-    listQuery: { page: 2, limit: 1 }, buildQuery() { return this.listQuery },
-  }
-  const { canDelete, detailIndex, detailRow, experimentView } = section('computed')
-  Object.defineProperties(vm, {
-    canDelete: { get: canDelete }, detailIndex: { get: detailIndex }, detailRow: { get: detailRow },
-    experimentView: { get: experimentView },
-  })
-  vm.getList()
-  vm.experimentViewKey = vm.groups[0].key
-  assert.equal(vm.canDelete, false)
-  await vm.confirmSourceDelete()
-  assert.equal(calls.length, 0)
-  vm.userStore.userInfo.push('delete')
-  await vm.confirmSourceDelete()
-  assert.deepEqual(prompts, ['是否删除该来源及其下的所有记录'])
-  assert.equal(calls.length, 0)
-  confirmed = true
-  await vm.confirmSourceDelete()
-  assert.equal(vm.experimentViewKey, vm.groups[0].key)
-  assert.equal(vm.total, 2)
-  await vm.confirmSourceDelete()
-  assert.deepEqual(structuredClone(calls), [[2, {
-    mode: 'all', selected_ids: [], revision: 'v2', library_revisions: {}, experiment_revisions: {},
-  }], [2, {
-    mode: 'all', selected_ids: [], revision: 'v2', library_revisions: {}, experiment_revisions: {},
-  }]])
-  assert.equal(vm.experimentViewKey, null)
-  assert.equal(vm.total, 1)
-  assert.equal(vm.listQuery.page, 1)
-  assert.equal(vm.detailId, null)
-  assert.equal(vm.rows[0].id, 1)
+    { ...source, id: 3, library_code: 'L1', ngs_batch: 'B2', ngs_qc: '历史质控', submit_sample_name: '样品乙', remark: '备注乙' },
+    { ...source, id: 4, library_code: 'L2' },
+  ])
+  const [first, second, empty] = phageListRows(group)
+  const preview = (row, target) => phageHandoffFields(row, target).map(({ label, value }) => [label, value])
+  assert.deepEqual(phageHandoffOptions.map(option => option.label), ['噬菌体展示', 'NGS', '单克隆'])
+  assert.deepEqual(preview(first, 'display'), [
+    ['项目编号', 'P2'], ['靶点', '靶点甲'], ['靶点类型', '蛋白'], ['PM', 'PM甲'], ['小鼠品系', '品系甲'], ['剖鼠日期', '2026-01-02'],
+  ])
+  assert.deepEqual(preview(first, 'ngs'), [
+    ['靶点', '靶点甲'], ['小鼠品系', '品系甲'], ['交接日期', '2026-02-03'], ['项目编号', 'P2'],
+    ['NGS样品批次', 'B1'], ['NGS样品浓度（ng/ul）', '0'], ['检测阳性率', '10%'], ['质控', '质控1.txt、质控2.txt'],
+  ])
+  assert.deepEqual(preview(first, 'monoclonal'), [
+    ['送测样品名称', '样品甲'], ['靶点', '靶点甲'], ['小鼠品系', '品系甲'], ['板号', '—'], ['送测日期', '2026-03-04'], ['备注', '备注甲'],
+  ])
+  assert.deepEqual(preview(second, 'ngs').slice(4), [
+    ['NGS样品批次', 'B2'], ['NGS样品浓度（ng/ul）', '—'], ['检测阳性率', '—'], ['质控', '历史质控'],
+  ])
+  assert.equal(preview(second, 'monoclonal')[0][1], '样品乙')
+  assert.deepEqual(preview(empty, 'ngs').slice(4).map(([, value]) => value), ['—', '—', '—', '—'])
+  assert.deepEqual(preview(empty, 'monoclonal').slice(3).map(([, value]) => value), ['—', '—', '—'])
 })
 
-test('主表交接先确认再按原逻辑交到噬菌体展示，取消不提交', async () => {
+test('主表取消、未选择去向、确认 NGS 和单克隆均不调用交接接口', async () => {
   const calls = []
-  const prompts = []
-  const section = phagePage({
-    handoffPhageDisplay: (...args) => calls.push(args),
-    ElMessageBox: { confirm: async message => { prompts.push(message); return 'cancel' } },
-    ElMessage: { info() {}, success() {} },
-  })
-  const row = {
-    id: 2, revision: 'v2', project_code: 'P2', display_handoff_status: 'pending',
-  }
+  const submit = (...args) => calls.push(args)
+  const section = phagePage({ handoffPhageDisplay: submit, handoffPhageNgs: submit, handoffPhageDetection: submit })
+  const [row] = phageListRows(grouped([{ id: 2, project_code: 'P2', ngs_batch: 'B2' }])[0])
   const vm = {
-    ...section('methods'), canHandoff: true, upload: {}, handingOff: false,
-    ...asTables([row]),
+    ...section('methods'), canHandoff: true, upload: {}, handingOff: false, closeHeaderMenu() {},
   }
-  await vm.confirmDisplayHandoff(row)
-  assert.deepEqual(prompts, ['是否要交接到噬菌体展示？'])
-  Object.assign(vm, asTables([{ ...row, library_code: 'L1' }, { ...row, id: 3, library_code: 'L2' }]))
-  await vm.confirmDisplayHandoff(row)
-  assert.deepEqual(prompts, ['是否要交接到噬菌体展示？', '当前已有2条文库构建数据，是否要交接到噬菌体展示？'])
-  assert.equal(calls.length, 0)
+  const { handoffFields, displayHandoffBlocked } = section('computed')
+  Object.defineProperties(vm, { handoffFields: { get: handoffFields }, displayHandoffBlocked: { get: displayHandoffBlocked } })
+  vm.openHandoff(row)
+  await vm.confirmHandoff()
+  assert.equal(vm.handoffRow, row)
+  vm.handoffTarget = 'display'
+  vm.closeHandoff()
+  assert.equal(vm.handoffRow, null)
+  for (const target of ['ngs', 'monoclonal']) {
+    vm.openHandoff(row)
+    assert.equal(vm.handoffTarget, '')
+    vm.handoffTarget = target
+    await vm.confirmHandoff()
+    assert.equal(vm.handoffRow, null)
+  }
+  assert.deepEqual(calls, [])
 })
 
-test('展示交接确认后提交，连点、失败和展开记录不重复建单', async () => {
+test('展示交接用来源 ID 和版本提交，多条明细可选，权限和历史状态受限，失败可重试', async () => {
   const calls = []
   const pending = Promise.withResolvers()
   const messages = []
+  let reloads = 0
   const section = phagePage({
-    PHAGE_PAGE: 'page', PHAGE_HANDOFF: 'handoff', phageRow, splitProjectStatus,
+    PHAGE_PAGE: 'page', PHAGE_HANDOFF: 'handoff',
     hasAccessCode: (user, code) => user.includes(code),
     handoffPhageDisplay: (id, revision) => {
       calls.push([id, revision])
+      if (calls.length === 1) return Promise.reject(new Error('failed'))
       return pending.promise
     },
-    ElMessageBox: { confirm: async () => 'confirm' },
-    ElMessage: { success: msg => messages.push(msg), info: msg => messages.push(msg), warning: msg => messages.push(msg) },
+    ElMessage: { success: msg => messages.push(msg) },
   })
-  const row = { id: 1, revision: 'before', display_handoff_status: 'pending', files: {} }
+  const [, row] = phageListRows(grouped([
+    { id: 1, revision: 'source-version', project_code: 'P1', objective: '甲' },
+    { id: 2, revision: 'experiment-version', project_code: 'P1', objective: '乙' },
+  ])[0])
   const vm = {
-    ...section('methods'), ...asTables([row]), upload: {}, handingOff: false, userStore: { userInfo: ['page'] }, getList() {}, loadRecords() {},
+    ...section('methods'), upload: {}, handingOff: false, handoffRow: null, userStore: { userInfo: ['page'] },
+    closeHeaderMenu() {}, loadRecords() { reloads++ },
   }
-  const { canHandoff } = section('computed')
-  Object.defineProperty(vm, 'canHandoff', { get: canHandoff })
-  await vm.confirmDisplayHandoff(row)
+  const { canHandoff, handoffFields, displayHandoffBlocked } = section('computed')
+  Object.defineProperties(vm, {
+    canHandoff: { get: canHandoff }, handoffFields: { get: handoffFields }, displayHandoffBlocked: { get: displayHandoffBlocked },
+  })
+  vm.openHandoff(row)
+  assert.equal(vm.handoffRow, null)
+  vm.userStore.userInfo.push('handoff')
+  vm.openHandoff({ ...row, source: { ...row.source, display_handoff_status: 'expanded' } })
+  vm.handoffTarget = 'display'
+  assert.equal(vm.displayHandoffBlocked, true)
+  await vm.confirmHandoff()
+  assert.equal(calls.length, 0)
+  vm.closeHandoff()
+  vm.openHandoff(row)
+  vm.handoffTarget = 'display'
+  vm.userStore.userInfo.pop()
+  await vm.confirmHandoff()
   assert.equal(calls.length, 0)
   vm.userStore.userInfo.push('handoff')
-  const saving = vm.confirmDisplayHandoff(row)
-  await vm.confirmDisplayHandoff(row)
-  assert.deepEqual(calls, [[1, 'before']])
-  pending.resolve({ created: true, library_order_id: 'O1', record: { ...row, revision: 'after', display_handoff_status: 'done' } })
-  await saving
-  assert.match(messages[0], /新增.*O1/)
-  await vm.confirmDisplayHandoff({ ...row, display_handoff_status: 'expanded' })
-  assert.equal(calls.length, 1)
-  assert.match(messages.at(-1), /无需交接至噬菌体展示/)
-  const fail = phagePage({
-    handoffPhageDisplay: async () => { calls.push('failed'); throw new Error('failed') },
-    ElMessage: { success() {}, info() {} },
-  })('methods')
-  await fail.handoffDisplay.call({ ...vm, canHandoff: true, handingOff: false }, row)
-  assert.equal(calls[1], 'failed')
+  await vm.confirmHandoff()
+  assert.equal(vm.handoffRow, row)
   assert.equal(vm.handingOff, false)
-})
-
-test('产生数据交接按项目运行状态确认单克隆或NGS，取消不提交', async () => {
-  const prompts = []
-  const messages = []
-  const section = phagePage({
-    splitProjectStatus,
-    ElMessageBox: { confirm: async message => { prompts.push(message); return prompts.length === 1 ? 'cancel' : 'confirm' } },
-    ElMessage: { info: msg => messages.push(msg), warning: msg => messages.push(msg) },
-  })
-  const vm = { ...section('methods'), canHandoff: true, handingOff: false }
-  await vm.confirmExperimentHandoff({ project_status: '进行中' })
-  assert.deepEqual(messages, ['当前项目运行状态不能交接'])
-  await vm.confirmExperimentHandoff({ project_status: '项目结题-送测单克隆' })
-  assert.deepEqual(prompts, ['是否交接到单克隆？'])
-  assert.equal(messages.length, 1)
-  await vm.confirmExperimentHandoff({ project_status: '项目结题-送测NGS' })
-  assert.deepEqual(prompts, ['是否交接到单克隆？', '是否交接到NGS？'])
-  assert.equal(messages.at(-1), 'NGS交接逻辑尚未接入')
-})
-
-test('产生数据删除只提交该条产生数据，取消不删除', async () => {
-  const calls = []
-  const prompts = []
-  const row = { id: 1, project_code: 'P1', library_code: 'L1', phage_code: 'A', revision: 'r1', files: {} }
-  const section = phagePage({
-    phageRow, ElMessage: { success() {} },
-    ElMessageBox: { confirm: async message => { prompts.push(message); return prompts.length === 1 ? 'cancel' : 'confirm' } },
-    deletePhageRecord: async (id, body) => {
-      calls.push([id, body])
-      return { removed_ids: [], updated: [{ ...row, phage_code: '', files: {} }] }
-    },
-  })
-  const vm = {
-    ...section('methods'), canDelete: true, deleting: null, loading: false,
-    ...asTables([row]), groups: [], detailIndex: -1, getList() {},
-  }
-  await vm.confirmExperimentDelete(row)
-  assert.deepEqual(prompts, ['是否要删除该条数据？'])
-  assert.equal(calls.length, 0)
-  await vm.confirmExperimentDelete(row)
-  assert.deepEqual(structuredClone(calls), [[1, {
-    mode: 'selected', selected_ids: [1], revision: vm.sources[0].revision,
-    library_revisions: vm.groups[0]?.libraryRevisions ?? Object.fromEntries(vm.libraries.map(item => [item.id, item.revision])),
-    experiment_revisions: { 1: 'r1' },
-  }]])
-  assert.equal(vm.records[0].phage_code, '')
+  assert.equal(reloads, 0)
+  const saving = vm.confirmHandoff()
+  vm.closeHandoff()
+  assert.equal(vm.handoffRow, row)
+  await vm.confirmHandoff()
+  assert.deepEqual(calls, [[1, 'source-version'], [1, 'source-version']])
+  pending.resolve({ created: true, library_order_id: 'O1' })
+  await saving
+  assert.equal(vm.handoffRow, null)
+  assert.equal(vm.handingOff, false)
+  assert.equal(reloads, 1)
+  assert.match(messages[0], /新增.*O1/)
 })
 
 test('噬菌体NGS按样品表单预填、缺项不提交、双击只交接一次，重开不串行', async () => {
@@ -1056,12 +1043,14 @@ test('编辑独立回填字段和附件，移除同名文件时按原位置提�
   assert.ok(!('id' in payload || 'revision' in payload || 'ngs_qc' in payload))
 })
 
-test('表头与弹窗字段一一对应，包含三个查询条件', () => {
+test('表头与弹窗使用相同字段，列表将来源列显示为项目编号', () => {
   assert.equal(Object.keys(phageHeaderColumns).length, phageColumns.length)
   for (const { field, label } of phageColumns) {
     const column = phageHeaderColumns[field]
-    assert.equal(column.label, label)
-    assert.equal(Boolean(column.top), ['target_name', 'mouse_strain', 'project_status'].includes(field))
+    assert.equal(column.label, field === 'project_code' ? '项目编号' : label)
+    assert.equal(Boolean(column.top), [
+      'target_name', 'mouse_strain', 'project_status', 'pm', 'library_code', 'phage_code', 'experiment_type', 'project_level', 'owner',
+    ].includes(field))
   }
   assert.equal(phageHeaderColumns.harvest_date.type, 'date')
   assert.equal(phageHeaderColumns.ngs_date.type, 'date')
@@ -1136,6 +1125,10 @@ test('靶点、品系和项目运行状态支持组合、清空和候选计数',
     listQuery: { page: 1, limit: 20, target_name: '  abc  ', mouse_strain: '', project_status: '' },
   }
   const results = () => phageRows(records, vm.buildHeaderQuery()).map(row => row.project_code)
+  assert.deepEqual(results(), ['P2'])
+  assert.deepEqual(phageColumnValues(records, { field: 'target_name', value_keyword: 'abc' }).items.map(item => item.value).sort(),
+    ['ABCD', 'abc'])
+  vm.changeQuickFilter('target_name', ['ABCD', 'abc'])
   assert.deepEqual(results(), ['P10', 'P2'])
   vm.changeQuickFilter('mouse_strain', ['甲', '乙'])
   vm.changeQuickFilter('project_status', ['归档', '登记'])
@@ -1154,6 +1147,52 @@ test('靶点、品系和项目运行状态支持组合、清空和候选计数',
   assert.deepEqual(results(), ['P10', 'P2', 'P3'])
   assert.deepEqual(phageColumnValues(records, { field: 'project_status', value_keyword: '档' }).items,
     [{ value: '归档', count: 2 }])
+})
+
+test('靶点和新增查询条件是可搜索下拉，按当前展开行组合并可一起重置', () => {
+  const selected = {
+    target_name: '靶点甲', pm: 'PM甲', library_code: 'L1', phage_code: 'EXP-A',
+    experiment_type: '抗体发现', project_level: 'A级', owner: '负责人甲',
+  }
+  const baseline = { project_code: 'P1', ...selected }
+  const page = phagePage({ phageQuickFilterDefaults })
+  const vm = {
+    ...headerMenu.data(),
+    ...headerMenu.methods,
+    ...page('methods'),
+    headerMenuColumns: phageHeaderColumns,
+    listQuery: { ...phageQuickFilterDefaults, page: 1, limit: 1 },
+    ...asTables([
+      { id: 1, ...baseline },
+      { id: 2, ...baseline, library_code: 'L2', owner: '负责人乙' },
+      { id: 3, project_code: 'P2', target_name: '靶点乙', pm: 'PM乙', library_code: 'L3', phage_code: 'EXP-B', experiment_type: '亲和力改造', project_level: 'B级', owner: '负责人乙' },
+    ]),
+  }
+  const fields = headerMenu.computed.quickFilterBind.call(vm).fields
+  assert.equal(fields[0].key, 'target_name')
+  const { descriptor } = parse(readFileSync(new URL('PhageList.vue', import.meta.url), 'utf8'))
+  assert.match(descriptor.template.content, /<WorkbenchKeywordFilter\b[^>]*:show-keyword="false"/)
+  for (const [field, value] of Object.entries(selected)) {
+    const binding = fields.find(item => item.key === field)
+    assert.ok(binding, `${field} 未登记到查询栏`)
+    assert.equal(binding.kind, undefined)
+    assert.equal(binding.options, undefined)
+    assert.equal(binding.value, '')
+    assert.deepEqual(vm.loadHeaderMenuValues(field, { keyword: value }).items.map(item => item.value), [value])
+  }
+  assert.ok(vm.loadHeaderMenuValues('library_code').items.some(item => item.value === 'L3'))
+  for (const [field, value] of Object.entries(selected)) vm.changeQuickFilter(field, value)
+  vm.getList()
+  assert.equal(vm.total, 1)
+  assert.deepEqual(Array.from(vm.groups[0].displayRows, row => row.experiment.id), [1])
+  vm.changeQuickFilter('owner', '负责人乙')
+  vm.getList()
+  assert.equal(vm.total, 0)
+  assert.deepEqual(vm.loadHeaderMenuValues('owner').items.map(item => item.value), ['负责人甲'])
+  vm.resetFilters()
+  assert.equal(vm.total, 2)
+  assert.ok(Object.keys(selected).every(key => vm.listQuery[key] === ''))
+  assert.equal(vm.buildQuery().field_filters, undefined)
 })
 
 test('主表按产生数据状态分成未开始、进行中和结题', () => {
@@ -1196,11 +1235,11 @@ test('主表按产生数据状态分成未开始、进行中和结题', () => {
   assert.equal(vm.total, 4)
   assert.deepEqual(vm.statusStats, { all: 4, planned: 2, ongoing: 1, closed: 1 })
   vm.selectStatusView('planned')
-  assert.deepEqual(vm.groups.map(group => group.source.project_code), ['P1', 'P2'])
+  assert.deepEqual(Array.from(vm.groups, group => group.source.project_code), ['P1', 'P2'])
   vm.selectStatusView('closed')
-  assert.deepEqual(vm.groups.map(group => group.source.project_code), ['P4'])
+  assert.deepEqual(Array.from(vm.groups, group => group.source.project_code), ['P4'])
   vm.selectStatusView('ongoing')
-  assert.deepEqual(vm.groups.map(group => group.source.project_code), ['P3'])
+  assert.deepEqual(Array.from(vm.groups, group => group.source.project_code), ['P3'])
   assert.equal(vm.groups.some(group => !group.experiments.length), false)
   vm.selectStatusView('')
   assert.equal(vm.total, 4)

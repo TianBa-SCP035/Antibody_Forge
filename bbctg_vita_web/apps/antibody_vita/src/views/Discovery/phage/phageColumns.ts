@@ -61,12 +61,8 @@ export const libraryColumns = phageColumns.filter(({ field }) =>
   ['library_code', 'effective_library_size', 'library_completed_at'].includes(field));
 export const experimentColumns = phageColumns
   .filter(column => !sourceColumns.includes(column) && !libraryColumns.includes(column));
-export const listColumns = [
-  phageColumns.find(({ field }) => field === 'phage_code')!,
-  ...sourceColumns.filter(({ field }) => field !== 'project_code'),
-];
 
-const experimentViewFields = [
+const experimentListFields = [
   'phage_code', 'experiment_type', 'objective', 'project_level', 'owner', 'panning_time',
   'panning_antigen', 'panning_io', 'positive_rate', 'detection_qc', 'project_status',
   'sequencing_qc', 'remark',
@@ -74,6 +70,13 @@ const experimentViewFields = [
 
 const submitGroupFields = ['submit_sample_name', 'submit_date'];
 const ngsGroupFields = ['ngs_batch', 'ngs_concentration', 'ngs_date'];
+
+export const listColumns = [
+  ...sourceColumns.map(column => column.field === 'project_code' ? { ...column, label: '项目编号' } : column),
+  ...libraryColumns,
+  ...[...experimentListFields, ...ngsGroupFields, ...submitGroupFields]
+    .map(field => experimentColumns.find(column => column.field === field)!),
+];
 
 function groupExperimentColumns(columns: PhageColumn[]) {
   const submit = new Set(submitGroupFields);
@@ -84,18 +87,6 @@ function groupExperimentColumns(columns: PhageColumn[]) {
     { key: 'submit', label: '送测', columns: columns.filter(column => submit.has(column.field)) },
   ].filter(group => group.columns.length)
     .sort((left, right) => right.columns.length - left.columns.length);
-}
-
-export function experimentViewColumns(status: unknown) {
-  const tokens = splitProjectStatus(status);
-  const fields = [...experimentViewFields];
-  if (tokens.includes('项目结题-送测单克隆')) fields.push('submit_sample_name', 'submit_date');
-  if (tokens.includes('项目结题-送测NGS')) fields.push('ngs_batch', 'ngs_concentration', 'ngs_date');
-  return fields.map(field => experimentColumns.find(column => column.field === field)!);
-}
-
-export function experimentViewGroups(status: unknown) {
-  return groupExperimentColumns(experimentViewColumns(status));
 }
 
 export function experimentEditGroups() {
@@ -133,16 +124,18 @@ export function phageGroups(
   orderViews: Record<number, PhageLibrary> = {},
 ) {
   return sources.map(source => {
+    const sourceRecords = experiments.filter(row => Number(row.source_id) === source.id);
     const builds: PhageBuildGroup[] = libraries
       .filter(library => library.source_id === source.id)
       .sort((left, right) => left.id - right.id)
       .map(library => ({
         ...library,
         key: String(library.id),
-        records: experiments
+        records: sourceRecords
           .filter(row => Number(row.library_id) === library.id)
           .sort((left, right) => left.id - right.id),
       }));
+    const libraryIds = new Set(builds.map(build => build.id));
     const view = orderViews[source.id];
     if (view && !builds.some(build => build.library_code && build.library_code === view.library_code)) {
       builds.push({
@@ -151,30 +144,62 @@ export function phageGroups(
         library_completed_at: view.library_completed_at || '', records: [],
       });
     }
-    const unassigned = experiments
-      .filter(row => Number(row.source_id) === source.id && !row.library_id)
+    const unassigned = sourceRecords
+      .filter(row => !libraryIds.has(Number(row.library_id)))
       .sort((left, right) => left.id - right.id);
     const records = [...builds.flatMap(build => build.records), ...unassigned];
-    const entries = builds.map(build => ({ ...build, records: build.records.filter(hasExperiment) }));
-    if (unassigned.length) {
-      entries.push({
-        id: 0, source_id: source.id, key: 'unassigned', revision: '', library_code: '',
-        effective_library_size: '', library_completed_at: '', records: unassigned.filter(hasExperiment),
-      });
-    }
     return {
       key: String(source.id),
       source,
       records,
       unassigned,
       builds,
-      entries,
-      experiments: entries.flatMap(entry => entry.records),
+      experiments: records.filter(hasExperiment),
       phage_code: records.map(row => String(row.phage_code ?? '').trim()).find(Boolean) ?? '',
-      libraryRevisions: Object.fromEntries(builds.filter(build => build.id).map(build => [build.id, build.revision])),
-      experimentRevisions: Object.fromEntries(records.map(row => [row.id, row.revision])),
     };
   });
+}
+
+export function phageListRows(group: ReturnType<typeof phageGroups>[number]) {
+  const { source } = group;
+  const makeRow = (build?: PhageBuildGroup, experiment?: PhageRecord) => {
+    const values = Object.fromEntries([
+      ...sourceColumns.map(({ field }) => [field, String(source[field] ?? '')]),
+      ...libraryColumns.map(({ field }) => [field, String(build?.[field as keyof PhageLibrary] ?? '')]),
+      ...experimentColumns.map(({ field, attachment }) => [
+        field, attachment && experiment?.files?.[field]?.length
+          ? experiment.files[field].join('、')
+          : String(experiment?.[field] ?? ''),
+      ]),
+    ]);
+    return {
+      key: `${group.key}:${build?.key ?? 'source'}:${experiment?.id ?? 'empty'}`,
+      source, library: build, experiment, values,
+    };
+  };
+  const rows = group.builds.filter(build => !build.readOnly).flatMap(build => (
+    build.records.length ? build.records.map(record => makeRow(build, record)) : [makeRow(build)]
+  ));
+  rows.push(...group.unassigned.map(record => makeRow(undefined, record)));
+  return rows.length ? rows : [makeRow()];
+}
+
+export const phageHandoffOptions = [
+  { key: 'display', label: '噬菌体展示', fields: ['project_code', 'target_name', 'target_type', 'pm', 'mouse_strain', 'harvest_date'] },
+  { key: 'ngs', label: 'NGS', fields: ['target_name', 'mouse_strain', 'ngs_date', 'project_code', 'ngs_batch', 'ngs_concentration', 'positive_rate', 'sequencing_qc'] },
+  { key: 'monoclonal', label: '单克隆', fields: ['submit_sample_name', 'target_name', 'mouse_strain', 'plate_no', 'submit_date', 'remark'] },
+];
+
+export function phageHandoffFields(row: ReturnType<typeof phageListRows>[number], target: string) {
+  const option = phageHandoffOptions.find(({ key }) => key === target);
+  return option?.fields.map(key => {
+    const legacyQc = row.experiment?.ngs_qc;
+    return {
+      key,
+      label: key === 'plate_no' ? '板号' : listColumns.find(column => column.field === key)!.label,
+      value: row.values[key] || (key === 'sequencing_qc' && typeof legacyQc === 'string' ? legacyQc : '') || '—',
+    };
+  }) ?? [];
 }
 
 function recordFields(...keys: string[]) {
@@ -185,7 +210,7 @@ function recordFields(...keys: string[]) {
 
 export function phageDetailSections(
   sections: { title: string; fields: { key: string; label: string }[] }[],
-  group?: ReturnType<typeof phageGroups>[number],
+  row?: ReturnType<typeof phageListRows>[number] | null,
 ) {
   const workbenchFields = (title: string) => (sections.find(section => section.title === title)?.fields ?? [])
     .map(field => ({
@@ -193,20 +218,13 @@ export function phageDetailSections(
     }));
   const buildFields = recordFields('library_code', 'effective_library_size', 'library_completed_at');
   const panningFields = recordFields('phage_code', 'panning_antigen', 'panning_time', 'panning_io', 'positive_rate', 'detection_qc', 'project_status');
-  const panningSections = (records: PhageRecord[], prefix: string) => records
-    .filter(row => row.phage_code || panningFields.some(field => phageDetailValue(row, field.key) !== '—'))
-    .map((row, index) => ({
-      title: `${prefix}${index + 1}${row.phage_code ? ` · ${row.phage_code}` : ''}`,
-      mark: false, fields: panningFields, data: row,
-    }));
-  const buildSections = (group?.builds ?? []).flatMap((build, index) => {
-    const number = index + 1;
-    const children = panningSections(build.records, `淘洗信息 ${number}.`);
-    return [
-      { title: `建库信息 ${number}`, fields: buildFields, data: build, emptyPanning: !children.length },
-      ...children,
-    ];
-  });
+  const { library, experiment } = row ?? {};
+  const panning = experiment && (experiment.phage_code || panningFields.some(field => (
+    phageDetailValue(experiment, field.key) !== '—'
+  ))) ? {
+    title: `${library ? '淘洗信息' : '未关联建库的淘洗信息'}${experiment.phage_code ? ` · ${experiment.phage_code}` : ''}`,
+    mark: false, fields: panningFields, data: experiment,
+  } : null;
   const screeningFields = workbenchFields('筛选');
   const scheduleFields = workbenchFields('日程');
   return [
@@ -217,8 +235,8 @@ export function phageDetailSections(
     },
     ...(screeningFields.length ? [{ title: '筛选信息', fields: screeningFields }] : []),
     ...(scheduleFields.length ? [{ title: '日程信息', fields: scheduleFields }] : []),
-    ...buildSections,
-    ...panningSections(group?.unassigned ?? [], '未关联建库的淘洗信息 '),
+    ...(library ? [{ title: '建库信息', fields: buildFields, data: library, emptyPanning: !panning }] : []),
+    ...(panning ? [panning] : []),
   ];
 }
 
@@ -289,14 +307,22 @@ export function phageRow(record: { files: Record<string, string[]> }) {
   return { ...record, ...Object.fromEntries(names) };
 }
 
-const quickFilters: Record<string, { query: string; viaHeader: boolean; kind?: string }> = {
-  target_name: { query: 'target_name', viaHeader: true, kind: 'contains' },
+const quickFilters: Record<string, { query: string; viaHeader: boolean }> = {
+  target_name: { query: 'target_name', viaHeader: true },
   mouse_strain: { query: 'mouse_strain', viaHeader: true },
   project_status: { query: 'project_status', viaHeader: true },
+  pm: { query: 'pm', viaHeader: true },
+  library_code: { query: 'library_code', viaHeader: true },
+  phage_code: { query: 'phage_code', viaHeader: true },
+  experiment_type: { query: 'experiment_type', viaHeader: true },
+  project_level: { query: 'project_level', viaHeader: true },
+  owner: { query: 'owner', viaHeader: true },
 };
 
+export const phageQuickFilterDefaults = Object.fromEntries(Object.keys(quickFilters).map(key => [key, '']));
+
 export const phageHeaderColumns = Object.fromEntries(
-  phageColumns.map(({ label, field, date }) => [
+  listColumns.map(({ label, field, date }) => [
     field, { label, type: date ? 'date' : 'text', values: 'all', top: quickFilters[field] },
   ]),
 );

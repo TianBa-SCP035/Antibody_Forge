@@ -16,7 +16,7 @@ from modules.auth.external import CALLBACK_TOKEN_HEADER, require_affinity_caller
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.discovery.affinity_detection import service
 from modules.system.audit_context import AuditAction
-from modules.system.audit_routes import audit
+from modules.system.audit_routes import audit, audit_quiet
 
 router = APIRouter(dependencies=[require("discovery.page.affinity_detection")])
 receive_router = APIRouter(dependencies=[Depends(require_affinity_caller)])
@@ -137,7 +137,7 @@ def list_orders(data: ListRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.list_rows(db, data.model_dump()))
 
 
-@router.post("/monthly-stats")
+@router.post("/monthly-stats", dependencies=[audit_quiet("查询亲和力检测月度统计", "affinity_detection")])
 def monthly_stats(data: OrderFilters, db: Session = Depends(get_db)) -> dict:
     """按下单年月统计所选状态，沿用列表的筛选和查看权限。"""
     return success(service.monthly_stats(db, data.model_dump()))

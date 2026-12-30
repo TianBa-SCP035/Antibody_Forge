@@ -921,7 +921,7 @@ export default {
 }
 
 .handoff-option.is-active :deep(.el-radio-button__inner)::after {
-  border: 5px solid #fff;
+  border: 5px solid var(--el-color-white);
   background: var(--handoff-badge);
 }
 
@@ -948,7 +948,7 @@ export default {
 .handoff-option-copy strong { font-size: 16px; line-height: 1.2; }
 .handoff-option-copy small { color: var(--el-text-color-regular); font-size: 12px; line-height: 1.25; }
 .handoff-option.is-active .handoff-icon { background: rgb(255 255 255 / 19%); }
-.handoff-option.is-active .handoff-option-copy small { color: #fff; }
+.handoff-option.is-active .handoff-option-copy small { color: var(--el-color-white); }
 
 .handoff-preview {
   margin-top: 16px;

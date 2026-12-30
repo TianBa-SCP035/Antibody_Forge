@@ -3236,7 +3236,7 @@ class FlowPageRulesTests(DbTestCase):
         self.assertEqual(chosen["flow_plan_date"], "2026-08-01")
         self.assertEqual(chosen["status"], main)
 
-    def test_recheck_clears_only_the_plan_date(self):
+    def test_recheck_preserves_original_plan_date(self):
         saved = self._plant("重检日期", "未检测")
         main = saved["status"]
         service.save(
@@ -3251,10 +3251,37 @@ class FlowPageRulesTests(DbTestCase):
         on = service.save(self.db, {"id": saved["id"], "flow_recheck": True})
         self.assertEqual(on["flow_status"], "未检测（重检）")
         self.assertTrue(on["flow_recheck"])
-        self.assertFalse(str(on["flow_plan_date"] or "").strip())
+        self.assertEqual(on["flow_plan_date"], "2026-07-01")
         self.assertEqual(on["flow_detect_item"], "结合")
+        row_id = saved["id"]
+        first = service.save(self.db, {"id": row_id, "flow_plan_date": "2099-02-01"})
+        self.assertEqual(first["flow_plan_date"], "2026-07-01")
+        self.assertEqual(first["flow_plan_date_next"], "2099-02-01")
+        service.save(self.db, {"id": row_id, "flow_recheck": True, "flow_plan_date": ""})
+        service.save(self.db, {"id": row_id, "flow_plan_date_next": "2099-03-01"})
+        service.get_list(self.db, {"limit": 50})
+        self.db.expire_all()
+        current = self.db.get(DiscoverySynthesisOrder, row_id)
+        self.assertEqual(current.flow_status, "检测中")
+        self.assertEqual(service.flow_plan_dates(current), ["2026-07-01", "2099-02-01", "2099-03-01"])
+        self.assertEqual(current.to_dict()["flow_plan_history"], ["2026-07-01", "2099-02-01"])
         self.assertEqual(on["flow_tumor_line"], "Raji")
         self.assertEqual(on["status"], main)
+
+    def test_plan_history_survives_status_change_and_export(self):
+        saved = self._plant("导出重检日期", "未检测")
+        row_id = saved["id"]
+        service.save(self.db, {"id": row_id, "flow_plan_date": "2026-12-18"})
+        service.save(self.db, {"id": row_id, "flow_status": "需重检"})
+        service.save(self.db, {"id": row_id, "flow_plan_date": "2026-12-30"})
+        done = service.save(self.db, {"id": row_id, "flow_date": "2026-12-30"})
+        self.assertEqual(done["flow_plan_date"], "2026-12-18")
+        self.assertEqual(done["flow_plan_date_next"], "2026-12-30")
+        for pending in (False, True):
+            output, _ = service.export_list_workbook(self.db, {"flow_pending": pending})
+            sheet = load_workbook(output).active
+            values = [cell.value for row in sheet for cell in row]
+            self.assertIn("2026-12-18 / 2026-12-30", values)
 
     def test_recheck_turns_red_state_and_keeps_the_note(self):
         saved = self._plant("重检", "未检测", "2026-04-01", note="先记着")
@@ -3742,8 +3769,8 @@ class SynthesisFlowSunPlanTests(DbTestCase):
 
         rechecked = service.save(self.db, {"id": saved["id"], "flow_recheck": True})
         self.assertEqual(rechecked["flow_status"], "未检测（重检）")
-        self.assertFalse(str(rechecked["flow_plan_date"] or "").strip())
-        self.assertEqual(rechecked["flow_plan_date_next"], "2020-02-02")
+        self.assertEqual(rechecked["flow_plan_date"], "2020-01-02")
+        self.assertIn("2020-02-02", rechecked["flow_plan_history"])
 
     def test_sun_keeps_main_status_and_does_not_restore_flow_date(self):
         vhh = service.save(self.db, {
@@ -3811,7 +3838,7 @@ class SynthesisFlowSunPlanTests(DbTestCase):
         rechecked = service.save(self.db, {"id": filed["id"], "flow_recheck": True})
         self.assertEqual(rechecked["flow_status"], "未检测（重检）")
         self.assertIsNone(rechecked["flow_date"])
-        self.assertFalse(str(rechecked["flow_plan_date"] or "").strip())
+        self.assertEqual(rechecked["flow_plan_date"], "2026-06-02")
         service.get_list(self.db, {"limit": 50})
         after = self.db.get(DiscoverySynthesisOrder, filed["id"])
         self.assertIsNone(after.flow_date)

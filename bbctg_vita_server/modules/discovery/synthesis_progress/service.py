@@ -175,6 +175,7 @@ FIELDS = model_fields(
         "owner_claimed_at",
         "source_snapshot",
         "supernatant_checked_at",
+        "flow_plan_history",
         "tracking_number", "shipping_date", "shipping_checked_at",
     ),
 )
@@ -731,24 +732,43 @@ def _sun_redetect_payload(payload: dict[str, Any]) -> bool:
 _CLOUD_NEXT_STATUSES = frozenset({FLOW_STATUS_WAIT, FLOW_PAGE_PPT, FLOW_PAGE_RUNNING})
 
 
+def flow_plan_dates(row: DiscoverySynthesisOrder) -> list[str]:
+    dates = [*(row.flow_plan_history or []), row.flow_plan_date, row.flow_plan_date_next]
+    return list(dict.fromkeys(str(day)[:10] for day in dates if day))
+
+
+def _begin_flow_recheck(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
+    """只在开始新一轮时归档，不把普通改期当成一次重检。"""
+    status = payload.get("flow_status")
+    checked = "flow_recheck" in payload and _normalize_flow_recheck(payload["flow_recheck"])
+    requested = status in (FLOW_PAGE_RECHECK, FLOW_PAGE_NEED_RECHECK) and status != row.flow_status
+    sun = _sun_redetect_payload(payload)
+    if not (checked or requested or sun):
+        return
+    if checked or sun:
+        payload.pop("flow_plan_date", None)
+    if (checked and row.flow_recheck) or (sun and row.flow_redetect and not row.flow_date):
+        return
+    dates = flow_plan_dates(row)
+    if dates:
+        row.flow_plan_history = dates
+        row.flow_plan_date_next = None
+
+
 def _cloud_next_row(row: DiscoverySynthesisOrder) -> bool:
-    """点过太阳、流式日期空着，状态还停在流式待检测、待做PPT 或检测中。"""
+    """重检中只编辑本轮日期，不覆盖原计划。"""
+    if row.flow_plan_history and row.flow_status in (FLOW_PAGE_RECHECK, FLOW_PAGE_NEED_RECHECK, FLOW_PAGE_UNCHECKED):
+        return not _flow_plan_date_locked(row)
     return (
-        bool(row.flow_redetect)
+        bool(row.flow_redetect or row.flow_plan_history or row.flow_plan_date_next)
         and not str(row.flow_date or "").strip()
         and str(row.flow_status or "").strip() in _CLOUD_NEXT_STATUSES
     )
 
 
-def _drop_sun_plan_date(payload: dict[str, Any]) -> None:
-    """点太阳不要把空的计划日期提交上来盖掉原来的。"""
-    if _sun_redetect_payload(payload):
-        payload.pop("flow_plan_date", None)
-
-
 def _redirect_cloud_plan_write(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
-    """乌云之后原计划日不动。格子里改来的日期记到新日期列。重检勾选仍走原来的清空。"""
-    if "flow_recheck" in payload or not _cloud_next_row(row) or "flow_plan_date" not in payload:
+    """兼容表格和旧客户端通过原日期字段保存本轮计划。"""
+    if not _cloud_next_row(row) or "flow_plan_date" not in payload:
         return
     incoming = str(payload.pop("flow_plan_date") or "").strip()[:10]
     if "flow_plan_date_next" in payload:
@@ -1592,8 +1612,13 @@ def _advance_passed_plan_dates(db: Session) -> None:
     """还是检测中、没有流式日期、计划日早于今天的，改成待做PPT。已取消和已有流式日期的不动。
     点过太阳的乌云单不拿旧计划日判断；有新日期时只看新日期。"""
     today = date.today().isoformat()
-    cloud = and_(
+    repeat_plan = or_(
         DiscoverySynthesisOrder.flow_redetect.is_(True),
+        DiscoverySynthesisOrder.flow_plan_history.is_not(None),
+        DiscoverySynthesisOrder.flow_plan_date_next.is_not(None),
+    )
+    cloud = and_(
+        repeat_plan,
         DiscoverySynthesisOrder.flow_date.is_(None),
         DiscoverySynthesisOrder.flow_status.in_(tuple(_CLOUD_NEXT_STATUSES)),
     )
@@ -1614,7 +1639,6 @@ def _advance_passed_plan_dates(db: Session) -> None:
         .where(
             DiscoverySynthesisOrder.status != STATUS_CANCELLED,
             DiscoverySynthesisOrder.flow_status == FLOW_PAGE_RUNNING,
-            DiscoverySynthesisOrder.flow_redetect.is_(True),
             DiscoverySynthesisOrder.flow_plan_date_next.is_not(None),
             DiscoverySynthesisOrder.flow_plan_date_next < today,
             DiscoverySynthesisOrder.flow_date.is_(None),
@@ -1844,7 +1868,7 @@ def _apply_cloud_next_status(row: DiscoverySynthesisOrder) -> None:
 
 
 def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
-    """勾上重检只清计划日期。没手选状态时，改计划日期或流式日期按五态写 flow_status。
+    """重检时保留历史计划。没手选状态时，改计划日期或流式日期按五态写 flow_status。
     已经是需重检时，只改计划日期不离开；写入非空流式日期才离开，写成已完成。
     其余：有流式日期是已完成；没有流式日期且计划日早于今天是待做PPT（今天不算过了）；
     计划日是今天或以后是检测中；两个日期都空是未检测。手选的 flow_status 不覆盖。
@@ -1852,12 +1876,11 @@ def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str,
     if row.status == STATUS_CANCELLED:
         return
     if "flow_recheck" in payload and row.flow_recheck:
-        row.flow_plan_date = None
         return
     if "flow_status" in payload:
         return
     leaving = "flow_date" in payload and bool(str(row.flow_date or "").strip())
-    if not leaving and _cloud_next_row(row):
+    if not leaving and row.flow_status != FLOW_PAGE_NEED_RECHECK and _cloud_next_row(row):
         if "flow_plan_date_next" in payload:
             _apply_cloud_next_status(row)
         return
@@ -2130,7 +2153,7 @@ def save(
     if is_new:
         _copy_latest_flow_texts(db, payload)
     else:
-        _drop_sun_plan_date(payload)
+        _begin_flow_recheck(row, payload)
         _redirect_cloud_plan_write(row, payload)
         _reject_locked_flow_plan_date(row, payload)
     _apply_fields(row, payload)
@@ -2702,6 +2725,8 @@ def export_list_workbook(
 
     def cell(row: DiscoverySynthesisOrder, field: str) -> Any:
         value = getattr(row, field)
+        if field == "flow_plan_date":
+            return " / ".join(flow_plan_dates(row))
         if locked and field == "flow_status":
             value = flow_page_status_text(value)
         elif locked and field == "flow_recheck":

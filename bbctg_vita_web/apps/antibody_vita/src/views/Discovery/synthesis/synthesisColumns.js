@@ -1202,19 +1202,18 @@ export function flowPlanDateDisabled(date, today = new Date()) {
 
 const CLOUD_NEXT_STATUSES = new Set(['流式待检测', '待做PPT', '检测中']);
 
-/** 点过太阳、流式日期空着，状态还是流式待检测、待做PPT 或检测中。这时格子改的是新日期。 */
+/** 重检时，日期控件只编辑本轮日期。 */
 export function flowPlanNextMode(row) {
-  if (!row?.flow_redetect || String(row?.flow_date ?? '').trim()) return false;
+  const history = row?.flow_plan_history?.length
+  if (history && ['未检测（重检）', '需重检', '未检测'].includes(row.flow_status)) return !flowPlanDateLocked(row)
+  if (!(row?.flow_redetect || history || row?.flow_plan_date_next) || String(row?.flow_date ?? '').trim()) return false;
   return CLOUD_NEXT_STATUSES.has(String(row?.flow_status ?? '').trim());
 }
 
 /** 新日期空着只显示原来的。两个都有就一起显示，不互相替换。 */
 export function flowPlanDateDisplay(row) {
-  const original = flowPlanDateText(row?.flow_plan_date);
-  const next = flowPlanDateText(row?.flow_plan_date_next);
-  if (!next) return original;
-  if (!original) return next;
-  return `${original} / ${next}`;
+  const dates = [...(row?.flow_plan_history || []), row?.flow_plan_date, row?.flow_plan_date_next]
+  return [...new Set(dates.map(flowPlanDateText).filter(Boolean))].join(' / ')
 }
 
 /** 计划检测日期统一成 YYYY-MM-DD。空值返回空串，格子才显示占位。 */

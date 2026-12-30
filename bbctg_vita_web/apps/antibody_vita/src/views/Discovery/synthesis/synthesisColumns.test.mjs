@@ -412,3 +412,11 @@ test('发货日期后展示快递单号，Excel 中只读', () => {
   }
   assert.equal(SHEET_COLUMNS.find(item => item.key === 'tracking_number').edit, 'readonly')
 })
+
+test('重检日期在完成后仍按轮次显示，重复日期只显示一次', () => {
+  const row = { flow_status: '已完成', flow_date: '2026-12-30', flow_plan_date: '2026-12-18',
+    flow_plan_history: ['2026-12-18', '2026-12-23'], flow_plan_date_next: '2026-12-30' }
+  assert.equal(flowPlanDateDisplay(row), '2026-12-18 / 2026-12-23 / 2026-12-30')
+  assert.equal(flowPlanNextMode(row), false)
+  assert.equal(flowPlanNextMode({ ...row, flow_date: '', flow_status: '未检测（重检）' }), true)
+})

@@ -652,7 +652,7 @@
             </div>
           </template>
           <template #flow_plan_date="{ row }">
-            <div class="flow-plan-date-cell" :class="flowPlanCellTone(row)" @click.stop>
+            <div class="flow-plan-date-cell" :class="flowPlanCellTone(row)" :title="flowPlanCellText(row)" @click.stop>
               <el-date-picker
                 class="flow-cell-editor flow-plan-date"
                 :class="flowPlanCellTone(row)"
@@ -669,7 +669,7 @@
               <span
                 class="flow-plan-date-text"
                 :class="{ 'is-empty': !flowPlanCellText(row) }"
-              >{{ flowPlanCellText(row) || '计划检测' }}</span>
+              >{{ flowPlanCellSummary(row) || '计划检测' }}</span>
             </div>
           </template>
           <template #target_name="{ row }">
@@ -2284,6 +2284,7 @@ export default {
       keys.add('flow_has_cell')
       keys.add('flow_plan_date')
       keys.add('flow_plan_date_next')
+      keys.add('flow_plan_history')
       keys.add('flow_redetect')
       keys.add('sort_order')
       keys.add('drift_fields')
@@ -3810,8 +3811,12 @@ export default {
       return flowPlanDateToneClass(row)
     },
     flowPlanCellText(row) {
-      if (this.flowPending && !flowPlanNextMode(row)) return flowPlanDateText(row?.flow_plan_date)
       return flowPlanDateDisplay(row)
+    },
+    flowPlanCellSummary(row) {
+      const dates = this.flowPlanCellText(row).split(' / ')
+      if (dates.length <= 2) return dates.join(' / ')
+      return dates.slice(-2).join(' / ') + '（共' + dates.length + '次）'
     },
     flowPlanPickerValue(row) {
       if (flowPlanNextMode(row)) return flowPlanDateText(row?.flow_plan_date_next)
@@ -3856,7 +3861,6 @@ export default {
       row.flow_recheck = on
       if (on) {
         row.flow_status = '未检测（重检）'
-        row.flow_plan_date = ''
       } else if (row.flow_status === '未检测（重检）') {
         row.flow_status = '未检测'
       }
@@ -4285,8 +4289,12 @@ button.flow-cell-text:focus-visible {
   pointer-events: none;
   color: var(--el-text-color-primary);
   font-size: 13px;
-  line-height: 1;
-  white-space: nowrap;
+  line-height: 1.3;
+  white-space: normal;
+  text-align: center;
+  overflow: hidden;
+  flex-wrap: wrap;
+  align-content: safe center;
 }
 .flow-plan-date-text.is-empty {
   color: var(--el-text-color-placeholder);

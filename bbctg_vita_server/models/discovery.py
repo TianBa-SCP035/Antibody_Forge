@@ -269,6 +269,7 @@ class DiscoverySynthesisOrder(Base):
         Boolean, nullable=False, default=False, server_default=text("0"), comment="是否有细胞"
     )
     flow_plan_date: Mapped[str | None] = mapped_column(DateString, comment="计划检测日期")
+    flow_plan_history: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), comment="历次重检前的计划日期")
     flow_plan_date_next: Mapped[str | None] = mapped_column(
         DateString, comment="需重检后另记的计划检测日期"
     )
@@ -361,6 +362,7 @@ class DiscoverySynthesisOrder(Base):
             "flow_tumor_line": self.flow_tumor_line,
             "flow_has_cell": bool(self.flow_has_cell),
             "flow_plan_date": self.flow_plan_date,
+            "flow_plan_history": self.flow_plan_history or [],
             "flow_plan_date_next": self.flow_plan_date_next,
             "flow_redetect": True if self.flow_redetect else None,
             "assay_only": self.assay_only,

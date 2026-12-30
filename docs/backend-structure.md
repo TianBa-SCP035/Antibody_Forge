@@ -171,6 +171,10 @@ repository/
 
 订单写入 `discovery_affinity_detection`，附件只把 OSS 路径和原文件名写入 `discovery_affinity_file`，不落本地磁盘。下载订单附件时由后端按保存的路径去 OSS 取文件：完整 `http(s)` 地址直接访问，相对路径或 `oss://` 路径拼到 `AFFINITY_OSS_BASE_URL`。任一附件路径不合法则整单回滚。成功示例：`{"code":0,"data":{"id":123,"experiment_project_code":"E-001","attachment_count":2}}`。超时先在亲和力检测页面核对该实验项目编号，不能盲目重发。
 
-页面排班通过 `POST /api/discovery/affinity-detection/schedule` 保存。`experiment_owner` 和 `experimenter` 仍使用字符串，多人用 `、` 分隔（如 `李紫燕、申钰`），单人值兼容；清空时传 `null`。列表筛选仍传单个人名，可命中包含该人员的记录。
+页面排班通过 `POST /api/discovery/affinity-detection/schedule` 保存。`experiment_owner` 和 `experimenter` 仍使用字符串，多人用 `、` 分隔（如 `李紫燕、申钰`），单人值兼容；清空时传 `null`。列表筛选仍传单个人名，可命中包含该人员的记录。排班可同时更新 `project_status`（最多 64 字符），不传时保留原状态，传 `null` 时清空。排班下拉不显示「待排班」或「未设置」；已有这类状态的记录显示为空，未选择新状态时不覆盖原值。
+
+列表 `POST /api/discovery/affinity-detection/list` 返回 `stats.project_status_counts`，用于标题下的项目状态统计栏。统计按当前其他筛选条件计算，覆盖所有分页，不受所选项目状态影响。空键 `""` 表示状态为空；状态为空或历史值为「待排班」「未设置」的记录只计入页面的「全部」，不单独显示统计项或筛选选项。点击状态或切换状态下拉时，页面通过 `project_status_exact` 精确筛选，选「全部」时省略该参数；原有 `project_status` 模糊筛选参数仍兼容。
+
+同一状态卡片首次点击筛选列表，再次点击在对应卡片下方打开年月统计浮层。`POST /api/discovery/affinity-detection/monthly-stats` 沿用列表筛选条件和查看权限，按下单时间返回有记录的 `months`（`year`、`month`、`count`），不按分页截断。浮层按顺序固定显示 2025 至 2029 年，不滚动切换年份，无记录的年月补 0。右列为年度合计，底行为各月跨年合计和总计，仅统计这五年。
 
 页面上传使用独立接口 `POST /api/discovery/affinity-detection/results`，提交 `multipart/form-data`，含 `id`、`version`、可重复的 `files`（实验结果）、`raw_files`（原始数据）及可选的 `remove_ids`。两类文件共用一次保存，可分别上传或移除。文件元数据沿用 `discovery_affinity_file`，`kind` 分别为 `result`、`raw`；文件保存在 `repository/uploads/affinity-detection/<订单 ID>/result/` 和 `repository/uploads/affinity-detection/<订单 ID>/raw/`。列表分别返回 `experiment_result` 和 `raw_data`，下载共用附件 ID。

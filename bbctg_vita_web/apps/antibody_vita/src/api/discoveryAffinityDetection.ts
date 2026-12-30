@@ -32,6 +32,10 @@ export function listAffinityOrders(query: Record<string, unknown>) {
   return requestClient.post(`${BASE}/list`, query, skipGlobalErrorHandler);
 }
 
+export function getAffinityMonthlyStats(query: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/monthly-stats`, query, skipGlobalErrorHandler);
+}
+
 function submitFiles(endpoint: string, body: FormData, files: File[]) {
   for (const file of files) body.append('files', file, file.name);
   return requestClient.post(`${BASE}/${endpoint}`, body, {

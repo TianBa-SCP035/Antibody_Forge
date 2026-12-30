@@ -26,14 +26,13 @@ EXPERIMENT_OWNERS = {
 }
 
 
-class ListRequest(BaseModel):
+class OrderFilters(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    page: int = Field(default=1, ge=1)
-    limit: int = Field(default=20, ge=1, le=200)
     target_name: str | None = Field(default=None, max_length=255)
     experiment_type: str | None = Field(default=None, max_length=128)
     project_level: str | None = Field(default=None, max_length=64)
     project_status: str | None = Field(default=None, max_length=64)
+    project_status_exact: str | None = Field(default=None, max_length=64)
     experiment_owner: str | None = Field(default=None, max_length=64)
     experimenter: str | None = Field(default=None, max_length=255)
     pm: str | None = Field(default=None, max_length=128)
@@ -48,6 +47,11 @@ class ListRequest(BaseModel):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+
+class ListRequest(OrderFilters):
+    page: int = Field(default=1, ge=1)
+    limit: int = Field(default=20, ge=1, le=200)
 
 
 class CreateRequest(BaseModel):
@@ -112,6 +116,7 @@ class ScheduleRequest(BaseModel):
     notebook_no: str | None = Field(default=None, max_length=128)
     instrument: str | None = Field(default=None, max_length=128)
     experiment_project_category: Literal["T200", "8K", "Fortebio", "Carterra", "体外活性", "Gator"] | None
+    project_status: str | None = Field(default=None, max_length=64)
     repeat: bool
     remark: str | None = Field(max_length=10000)
 
@@ -130,6 +135,12 @@ class ScheduleRequest(BaseModel):
 @router.post("/list")
 def list_orders(data: ListRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.list_rows(db, data.model_dump()))
+
+
+@router.post("/monthly-stats")
+def monthly_stats(data: OrderFilters, db: Session = Depends(get_db)) -> dict:
+    """按下单年月统计所选状态，沿用列表的筛选和查看权限。"""
+    return success(service.monthly_stats(db, data.model_dump()))
 
 
 @router.post("/create", dependencies=[require("discovery.affinity_detection.create", audit="新增亲和力检测")])

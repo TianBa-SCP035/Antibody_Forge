@@ -10,9 +10,9 @@ import {
   AFFINITY_RESULT, AFFINITY_SCHEDULE, downloadAffinityFile, listAffinityOrders,
 } from '#/api/discoveryAffinityDetection'
 import { notifyApiError } from '#/api/errors'
-import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { hasAccessCode } from '#/utils/accessCode'
+import AffinityMonthlyStatsDialog from './AffinityMonthlyStatsDialog.vue'
 import AffinityResultDialog from './AffinityResultDialog.vue'
 import AffinityScheduleDialog from './AffinityScheduleDialog.vue'
 
@@ -37,6 +37,22 @@ const emptyFilters = () => ({
 const filters = reactive(emptyFilters())
 const levelOptions = ['一级', '二级', '三级']
 const statusOptions = ['执行中', '暂停', '完成', '终止', '待开展', '不开展']
+const statusTones = ['ongoing', 'paused', 'completed', 'cancelled', 'planned', 'cancelled']
+const hiddenStatuses = new Set(['', '待排班', '未设置'])
+const statusCounts = ref(null)
+const statusViews = computed(() => {
+  const counts = new Map(Object.entries(statusCounts.value ?? {}))
+  const otherStatuses = [...new Set([...counts.keys(), filters.project_status])]
+    .filter(status => !hiddenStatuses.has(status) && !statusOptions.includes(status))
+    .sort()
+  const countFor = status => statusCounts.value ? (counts.get(status) ?? 0) : null
+  return [
+    { key: '', label: '全部', tone: 'all', count: statusCounts.value ? [...counts.values()].reduce((sum, count) => sum + count, 0) : null },
+    ...[...statusOptions, ...otherStatuses].map((status, index) => ({
+      key: status, label: status, tone: statusTones[index] ?? 'cancelled', count: countFor(status),
+    })),
+  ]
+})
 const ownerOptions = [
   '李紫燕', '徐佳乐', '都璐珩', '黄志诚', '王磊', '李天懿',
   '刘盼盼', '申钰', '谢名姣', '赵翊彤', '杨芯怡',
@@ -47,6 +63,7 @@ const total = ref(0)
 const loading = ref(false)
 const scheduleDialog = ref(null)
 const resultDialog = ref(null)
+const monthlyStatsDialog = ref(null)
 const detailRow = ref(null)
 const tableRef = ref(null)
 const actionsCollapsed = ref(true)
@@ -86,7 +103,7 @@ const columns = [
 
 const listColumns = [
   'target_name', 'project_group_code', 'experiment_project_code', 'created_by', 'experiment_type', 'ordered_at',
-  'order_attachments', 'experimenter', 'experiment_project_category', 'started_at', 'ended_at', 'remark',
+  'remark', 'order_attachments', 'started_at', 'ended_at', 'experimenter', 'experiment_project_category',
 ].map(prop => columns.find(column => column.prop === prop))
 const scheduleStart = columns.findIndex(column => column.prop === 'started_at')
 const orderColumns = columns.slice(0, scheduleStart)
@@ -119,7 +136,7 @@ function buildQuery(page, limit) {
     target_name: filters.target_name || undefined,
     experiment_type: filters.experiment_type || undefined,
     project_level: filters.project_level || undefined,
-    project_status: filters.project_status || undefined,
+    project_status_exact: filters.project_status || undefined,
     experiment_owner: filters.experiment_owner || undefined,
     experimenter: filters.experimenter || undefined,
     pm: filters.pm || undefined,
@@ -139,6 +156,7 @@ async function load(page = query.page, limit = query.limit) {
     if (id !== requestId) return
     rows.value = data.items
     total.value = data.total
+    statusCounts.value = data.stats?.project_status_counts ?? null
     Object.assign(query, { page: data.page, limit: data.limit })
   } catch (error) {
     if (id === requestId) notifyApiError(error, { fallback: '亲和力检测列表加载失败' })
@@ -147,17 +165,35 @@ async function load(page = query.page, limit = query.limit) {
   }
 }
 
+let lastStatusCardQuery = null
 function search() {
+  lastStatusCardQuery = null
+  monthlyStatsDialog.value?.close()
   load(1)
+}
+
+function selectStatus(item, card) {
+  const { key, label } = item
+  if (lastStatusCardQuery && filters.project_status === key && lastStatusCardQuery.project_status_exact === (key || undefined)) {
+    monthlyStatsDialog.value?.open(label, lastStatusCardQuery, card)
+    return
+  }
+  filters.project_status = key
+  search()
+  lastStatusCardQuery = buildQuery()
 }
 
 function resetFilters() {
   Object.assign(filters, emptyFilters())
-  load(1)
+  search()
 }
 
 onMounted(() => load())
-onDeactivated(() => { detailRow.value = null })
+onDeactivated(() => {
+  detailRow.value = null
+  lastStatusCardQuery = null
+  monthlyStatsDialog.value?.close()
+})
 
 async function toggleActions() {
   actionsCollapsed.value = !actionsCollapsed.value
@@ -166,8 +202,10 @@ async function toggleActions() {
 }
 
 function saved(row, data) {
+  const statusChanged = data.project_status !== row.project_status
   Object.assign(row, data)
   ElMessage.success('保存成功')
+  if (statusChanged) load()
 }
 
 async function downloadResult(file) {
@@ -185,17 +223,43 @@ async function downloadResult(file) {
 
 <template>
   <div class="workbench-list-page">
-    <WorkbenchPageHeader title="亲和力检测" :total="total">
-      <ElButton :loading="loading" @click="load()">刷新</ElButton>
-    </WorkbenchPageHeader>
+    <section class="workbench-console">
+      <header class="console-header">
+        <h1 class="page-title">亲和力检测</h1>
+        <div class="console-actions">
+          <span class="total-count">共 {{ total }} 条</span>
+          <ElButton :loading="loading" @click="load()">刷新</ElButton>
+        </div>
+      </header>
+      <nav class="lifecycle-nav" aria-label="项目状态统计">
+        <button
+          v-for="(item, index) in statusViews"
+          :key="item.key"
+          type="button"
+          class="lifecycle-item"
+          :class="[`stage-${item.tone}`, { 'is-active': filters.project_status === item.key }]"
+          :aria-pressed="filters.project_status === item.key"
+          :aria-expanded="filters.project_status === item.key && !!monthlyStatsDialog?.visible"
+          aria-haspopup="dialog"
+          :title="`${item.label}：点击筛选，再点查看年月统计`"
+          @click="selectStatus(item, $event.currentTarget)"
+          @keydown.esc="monthlyStatsDialog?.close()"
+        >
+          <span class="stage-marker" aria-hidden="true">{{ String(index).padStart(2, '0') }}</span>
+          <span class="stage-copy"><strong>{{ item.label }}</strong></span>
+          <span class="stage-count">{{ item.count ?? '—' }}</span>
+        </button>
+      </nav>
+      <AffinityMonthlyStatsDialog ref="monthlyStatsDialog" />
+    </section>
     <section class="filter-strip">
       <ElInput v-model="filters.target_name" class="filter-item" clearable placeholder="靶点名称" @keyup.enter="search" />
       <ElInput v-model="filters.experiment_type" class="filter-item tone-amber" clearable placeholder="实验类型" @keyup.enter="search" />
       <ElSelect v-model="filters.project_level" class="filter-item tone-amber" clearable placeholder="项目级别" @change="search">
         <ElOption v-for="option in levelOptions" :key="option" :label="option" :value="option" />
       </ElSelect>
-      <ElSelect v-model="filters.project_status" class="filter-item tone-mint" clearable placeholder="项目状态" @change="search">
-        <ElOption v-for="option in statusOptions" :key="option" :label="option" :value="option" />
+      <ElSelect v-model="filters.project_status" class="filter-item tone-mint" clearable :value-on-clear="''" placeholder="项目状态" @change="search">
+        <ElOption v-for="option in statusViews.slice(1)" :key="option.key" :label="option.label" :value="option.key" />
       </ElSelect>
       <ElSelect
         v-model="filters.experiment_owner"
@@ -350,13 +414,43 @@ async function downloadResult(file) {
         <ElButton @click="detailRow = null">关闭</ElButton>
       </template>
     </ElDialog>
-    <AffinityScheduleDialog ref="scheduleDialog" @confirm="saved" />
+    <AffinityScheduleDialog
+      ref="scheduleDialog"
+      :status-options="statusOptions"
+      :hidden-statuses="hiddenStatuses"
+      @confirm="saved"
+    />
     <AffinityResultDialog ref="resultDialog" @confirm="saved" />
   </div>
 </template>
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
+<style scoped src="#/components/workbench/workbenchConsole.css"></style>
 <style scoped>
+.lifecycle-nav {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+}
+
+.lifecycle-item {
+  min-height: 48px;
+  padding: 6px 10px;
+}
+
+.lifecycle-item:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -2px;
+}
+
+.stage-paused {
+  --stage-color: var(--el-color-warning);
+}
+
+.stage-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .filter-strip,
 .schedule-actions {
   --affinity-accent: #06b6d4;

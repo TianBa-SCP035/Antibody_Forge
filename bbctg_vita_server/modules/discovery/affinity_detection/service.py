@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 import requests
 from fastapi import UploadFile
-from sqlalchemy import func, literal, select
+from sqlalchemy import ColumnElement, extract, func, literal, select, true
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -59,10 +59,10 @@ def _serialize(db: Session, rows: list[Order]) -> list[dict]:
     return list(items.values())
 
 
-def list_rows(db: Session, query: dict) -> dict:
+def _order_conditions(query: dict) -> list[ColumnElement[bool]]:
     conditions = []
     for field in (
-        "target_name", "experiment_type", "project_level", "project_status",
+        "target_name", "experiment_type", "project_level",
         "experimenter", "pm", "created_by", "notebook_no",
     ):
         value = (query.get(field) or "").strip()
@@ -80,12 +80,53 @@ def list_rows(db: Session, query: dict) -> dict:
         conditions.append(Order.ordered_at >= start)
     if end:
         conditions.append(Order.ordered_at <= end)
+    return conditions
+
+
+def _project_status() -> ColumnElement[str]:
+    return func.coalesce(func.trim(Order.project_status), "")
+
+
+def _status_condition(query: dict) -> ColumnElement[bool]:
+    exact_status = query.get("project_status_exact")
+    if exact_status is not None:
+        return _project_status() == exact_status
+    if project_status := (query.get("project_status") or "").strip():
+        return Order.project_status.contains(project_status)
+    return true()
+
+
+def list_rows(db: Session, query: dict) -> dict:
+    conditions = _order_conditions(query)
+    status = _project_status()
+    status_counts = {
+        value: count for value, count in db.execute(
+            select(status, func.count(Order.id)).where(*conditions).group_by(status)
+        )
+    }
+    conditions.append(_status_condition(query))
     stmt = select(Order).where(*conditions)
     count_stmt = select(func.count(Order.id)).where(*conditions)
     return paginate_select(
         db, stmt, count_stmt, query,
         order_by=[Order.id.desc()], serialize_rows=lambda rows: _serialize(db, rows), clamp_page=True,
+        stats={"project_status_counts": status_counts},
     )
+
+
+def monthly_stats(db: Session, query: dict) -> dict:
+    """按下单时间汇总匹配列表筛选条件的记录，不受分页影响。"""
+    year = extract("year", Order.ordered_at)
+    month = extract("month", Order.ordered_at)
+    counts = db.execute(
+        select(year, month, func.count(Order.id))
+        .where(*_order_conditions(query), _status_condition(query))
+        .group_by(year, month)
+        .order_by(year.desc(), month)
+    )
+    return {
+        "months": [{"year": y, "month": m, "count": count} for y, m, count in counts],
+    }
 
 
 def _lock_order(db: Session, row_id: int, version: int) -> Order:

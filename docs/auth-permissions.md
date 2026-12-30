@@ -145,9 +145,9 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.package_stats.edit` | action | 编辑分包统计的预期包数、课题状态、PM 反馈（催加急、没有功能抗体需要开免疫、处理人；处理人可在列表格子里下拉）以及单行刷新（同时须具 `discovery.page.package_stats`）。也能上传、删除材料信息。页面不改负责人 |
 | `discovery.package_stats.feedback` | action | 填写分包统计PM反馈。只登记，不进默认只读包。须同时具 `discovery.page.package_stats`。只能改催加急、没有功能抗体需要开免疫、处理人；处理人可在列表格子里下拉（候选动态取持有 `discovery.package_stats.edit` 的在职账号，空库回退默认名单），可清空。也能上传、删除材料信息。不能改预期包数、课题状态、负责人，不能单行刷新。已有 `discovery.package_stats.edit` 的人行为不变 |
 | `discovery.package_stats.material` | action | 上传分包统计材料信息。只登记，不进角色包。须同时具 `discovery.page.package_stats`。只能上传、删除材料信息，不能填催加急、没有功能抗体需要开免疫、处理人，不能改预期、课题状态，不能单行刷新 |
-| `discovery.page.affinity_detection` | page | 查看亲和力检测列表和排班，加密下载订单附件、实验结果、原始数据。以下三项操作均须同时具备此权限 |
+| `discovery.page.affinity_detection` | page | 查看亲和力检测列表、年月统计和排班，加密下载订单附件、实验结果、原始数据。以下三项操作均须同时具备此权限 |
 | `discovery.affinity_detection.create` | action | 原页面新增权限。本地新增已关闭，接口拒绝建单 |
-| `discovery.affinity_detection.schedule` | action | 保存亲和力检测排班、记录本号、实验项目分类和备注 |
+| `discovery.affinity_detection.schedule` | action | 保存亲和力检测排班、记录本号、实验项目分类、项目状态和备注 |
 | `discovery.affinity_detection.result` | action | 上传或移除当前订单的实验结果和原始数据，不可移除订单附件 |
 | `discovery.page.flow_detection` | page | 查看流式检测预览页，不授予「流式待检测」访问权限 |
 | `discovery.page.synthesis_progress` | page | 合成与验证列表与外部订单比对 |

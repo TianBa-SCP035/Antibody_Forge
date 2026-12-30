@@ -23,7 +23,7 @@ function api(post) {
   const source = readFileSync(new URL('../../../api/discoveryAffinityDetection.ts', import.meta.url), 'utf8')
     .replace(/^import .*$/gm, '').replace(/^export /gm, '')
   return runInNewContext(`${stripTypeScriptTypes(source)}
-    ;({ affinityResultExtensions, validateAffinityFiles, saveAffinityResults, createAffinityOrder, downloadAffinityFile, listAffinityOrders, saveAffinitySchedule })`, {
+    ;({ affinityResultExtensions, validateAffinityFiles, saveAffinityResults, createAffinityOrder, downloadAffinityFile, getAffinityMonthlyStats, listAffinityOrders, saveAffinitySchedule })`, {
     FormData, downloadFile: (...args) => args, requestClient: { post }, skipGlobalErrorHandler: {},
   })
 }
@@ -36,7 +36,7 @@ test('主表展示订单附件与指定排班字段，详情仍可单独查看',
     ;({ listColumns, detailSections, detailValue, orderFields })`)
   assert.deepEqual(Array.from(listColumns, column => column.prop), [
     'target_name', 'project_group_code', 'experiment_project_code', 'created_by', 'experiment_type', 'ordered_at',
-    'order_attachments', 'experimenter', 'experiment_project_category', 'started_at', 'ended_at', 'remark',
+    'remark', 'order_attachments', 'started_at', 'ended_at', 'experimenter', 'experiment_project_category',
   ])
   const table = template.content.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
   assert.match(table, /v-for="column in listColumns"/)
@@ -63,6 +63,137 @@ test('主表展示订单附件与指定排班字段，详情仍可单独查看',
   }
   assert.equal(orderFields.length, 16)
   assert.deepEqual([true, false, 0, null, ''].map(detailValue), ['是', '否', 0, '—', '—'])
+})
+
+test('排班修改项目状态后，刷新列表和状态统计', () => {
+  const script = component('AffinityDetectionList.vue').scriptSetup.content
+  const filters = { project_status: '待开展' }
+  let reloads = 0
+  const saved = runInNewContext(`
+    ${script.slice(script.indexOf('function saved'), script.indexOf('async function downloadResult'))}
+    saved`, { filters, ElMessage: { success() {} }, load() { reloads++ } })
+  const row = { project_status: '待开展' }
+  saved(row, { project_status: '待开展', remark: '新备注' })
+  assert.equal(reloads, 0)
+  saved(row, { project_status: '执行中' })
+  assert.equal(row.project_status, '执行中')
+  assert.equal(reloads, 1)
+  filters.project_status = ''
+  saved(row, { project_status: null })
+  assert.equal(row.project_status, null)
+  assert.equal(reloads, 2)
+})
+
+test('状态卡片首次点击筛选列表，再次点击在对应卡片打开年月统计', () => {
+  const { scriptSetup, template } = component('AffinityDetectionList.vue')
+  assert.match(template.content, /亲和力检测[\s\S]*aria-label="项目状态统计"[\s\S]*@click="selectStatus\(item, \$event.currentTarget\)"[\s\S]*{{ item.count/)
+  assert.match(template.content, /v-model="filters.project_status"[\s\S]*v-for="option in statusViews.slice\(1\)"/)
+  assert.match(template.content, /<AffinityMonthlyStatsDialog ref="monthlyStatsDialog"/)
+  const script = scriptSetup.content
+  const filters = ref({ project_status: '', target_name: 'PD' }).value
+  const requests = []
+  const dialogs = []
+  const { statusCounts, statusViews, selectStatus, search } = runInNewContext(`
+    ${script.slice(script.indexOf('const statusOptions'), script.indexOf('const ownerOptions'))}
+    ${script.slice(script.indexOf('function buildQuery'), script.indexOf('let requestId'))}
+    ${script.slice(script.indexOf('let lastStatusCardQuery'), script.indexOf('function resetFilters'))}
+    function load(page) { requests.push(buildQuery(page, 20)) }
+    ;({ statusCounts, statusViews, selectStatus, search })`, {
+    ref, computed, filters, requests,
+    monthlyStatsDialog: ref({ open: (label, query, card) => dialogs.push({ label, query, card }), close() {} }),
+  })
+  const views = () => Object.fromEntries(Array.from(statusViews.value, item => [item.label, item.count]))
+  const allCard = {}
+  const statusCard = {}
+  const click = key => selectStatus(statusViews.value.find(item => item.key === key), key ? statusCard : allCard)
+  assert.equal(views().全部, null)
+  statusCounts.value = { '': 3, 完成: 26, 已完成: 2, 执行中: 1, 待排班: 4, 未设置: 5 }
+  assert.deepEqual(views(), { 全部: 41, 执行中: 1, 暂停: 0, 完成: 26, 终止: 0, 待开展: 0, 不开展: 0, 已完成: 2 })
+  click('')
+  assert.equal(requests.length, 1)
+  assert.equal(dialogs.length, 0)
+  click('')
+  assert.equal(requests.length, 1)
+  assert.equal(dialogs[0].label, '全部')
+  assert.equal(dialogs[0].card, allCard)
+  assert.equal(dialogs[0].query.project_status_exact, undefined)
+  click('已完成')
+  assert.equal(filters.project_status, '已完成')
+  assert.equal(requests.at(-1).project_status_exact, '已完成')
+  assert.equal(dialogs.length, 1)
+  filters.target_name = '新输入'
+  click('已完成')
+  assert.equal(dialogs[1].query.target_name, 'PD')
+  assert.equal(dialogs[1].query.project_status_exact, '已完成')
+  assert.equal(dialogs[1].card, statusCard)
+  assert.ok(requests.every(req => req.page === 1 && req.target_name === 'PD'))
+  search()
+  click('已完成')
+  assert.equal(dialogs.length, 2)
+  assert.equal(requests.at(-1).target_name, '新输入')
+  statusCounts.value = {}
+  assert.equal(views().已完成, 0)
+  click('')
+  assert.equal(requests.at(-1).project_status_exact, undefined)
+})
+
+test('年月弹窗固定显示 2025 至 2029 年，仅合计这五年的记录', async () => {
+  const { scriptSetup, template } = component('AffinityMonthlyStatsDialog.vue')
+  assert.doesNotMatch(template.content, /@scroll|year-spacer/)
+  assert.match(template.content, /<ElPopover[\s\S]*:virtual-ref="anchor"[\s\S]*placement="bottom"/)
+  assert.match(template.content, /<thead>[\s\S]*month in months[\s\S]*<tfoot>[\s\S]*matrix.monthTotals[\s\S]*matrix.total/)
+  const query = { project_status_exact: '执行中', target_name: 'PD' }
+  const requests = []
+  let fail = true
+  let dismiss
+  let focusCount = 0
+  const card = { focus() { focusCount++ } }
+  let months = [
+    { year: 2026, month: 1, count: 3 },
+    { year: 2029, month: 1, count: 2 },
+    { year: 2025, month: 12, count: 4 },
+    { year: 2024, month: 12, count: 7 },
+    { year: 2030, month: 1, count: 8 },
+  ]
+  const script = scriptSetup.content
+  const dialog = runInNewContext(`${script.slice(script.indexOf('const visible'), script.indexOf('defineExpose'))}
+    ;({ open, close, load, matrix, failed, stats, visible })`, {
+    ref, shallowRef, computed, onClickOutside: (target, handler) => { dismiss = handler },
+    async getAffinityMonthlyStats(filters) {
+      requests.push(filters)
+      if (fail) throw new Error('network')
+      return { months }
+    },
+  })
+  await dialog.open('执行中', query, card)
+  assert.equal(dialog.failed.value, true)
+  assert.equal(dialog.stats.value, null)
+  fail = false
+  await dialog.load()
+  assert.equal(dialog.failed.value, false)
+  assert.deepEqual(requests, [query, query])
+  const rows = () => Array.from(dialog.matrix.value.rows)
+  assert.deepEqual(rows().map(row => row.year), [2025, 2026, 2027, 2028, 2029])
+  assert.deepEqual(rows().map(row => row.total), [4, 3, 0, 0, 2])
+  assert.equal(rows()[0].values[1], 0)
+  assert.equal(dialog.matrix.value.monthTotals[0], 5)
+  assert.equal(dialog.matrix.value.monthTotals[11], 4)
+  assert.equal(dialog.matrix.value.total, 9)
+
+  dialog.open('执行中', query, card)
+  assert.equal(dialog.visible.value, false)
+  assert.equal(requests.length, 2)
+  months = []
+  await dialog.open('执行中', query, card)
+  assert.equal(rows().length, 5)
+  assert.ok(rows().every(row => row.total === 0))
+  assert.equal(dialog.matrix.value.total, 0)
+  dialog.close(true)
+  assert.equal(focusCount, 1)
+  await dialog.open('执行中', query, card)
+  dismiss()
+  assert.equal(dialog.visible.value, false)
+  assert.equal(focusCount, 1)
 })
 
 test('列表的实验人员筛选使用可搜索、可清空的名单下拉', () => {
@@ -218,6 +349,8 @@ test('分页、排班与附件接口路径和表单字段一致，下载只传�
   const file = new File(['selected'], '结果.zip')
   const rawFiles = [new File(['first'], '原始.xlsx'), new File(['second'], '原始.docx')]
   assert.equal(client.listAffinityOrders({ page: 1 })[0], '/discovery/affinity-detection/list')
+  const monthlyQuery = { project_status_exact: '执行中' }
+  assert.deepEqual(client.getAffinityMonthlyStats(monthlyQuery), ['/discovery/affinity-detection/monthly-stats', monthlyQuery])
   assert.equal(client.saveAffinitySchedule({ id: 4 })[0], '/discovery/affinity-detection/schedule')
   const [url, body] = client.saveAffinityResults({ id: 4, version: 2 }, [file], [3, 5], rawFiles)
   assert.equal(url, '/discovery/affinity-detection/results')
@@ -229,15 +362,21 @@ test('分页、排班与附件接口路径和表单字段一致，下载只传�
   assert.deepEqual(client.downloadAffinityFile({ id: 7, name: file.name }), ['/api/discovery/affinity-detection/files/7', file.name])
 })
 
-test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保存成功后才回显', async () => {
+test('排班默认不重复，拒绝不完整和倒序时间，跨日时长和项目状态保存成功后回显', async () => {
   const { scriptSetup, template } = component('AffinityScheduleDialog.vue')
   const script = scriptSetup.content
   assert.match(template.content, /:multiple="field.multiple"[\s\S]*v-if="!field.multiple && field.options.length"/)
+  assert.match(template.content, /v-if="field.key === 'project_status' && initialProjectStatus[\s\S]*:value="initialProjectStatus"/)
+  const list = component('AffinityDetectionList.vue')
+  assert.match(list.template.content, /<AffinityScheduleDialog[^>]+:status-options="statusOptions"[^>]+:hidden-statuses="hiddenStatuses"/)
+  const { statusOptions, hiddenStatuses } = runInNewContext(`
+    ${list.scriptSetup.content.match(/^const (statusOptions|hiddenStatuses) = .*$/gm).join('\n')}
+    ;({ statusOptions, hiddenStatuses })`)
   const warnings = []
   const requests = []
   const form = runInNewContext(`${script.slice(script.indexOf('const visible'), script.indexOf('defineExpose'))}
-    ;({ open, confirm, draft, fields, visible })`, {
-    computed, ref, ElMessage: { warning: text => warnings.push(text) },
+    ;({ open, confirm, draft, fields, visible, initialProjectStatus })`, {
+    computed, ref, props: { statusOptions, hiddenStatuses }, ElMessage: { warning: text => warnings.push(text) },
     async saveAffinitySchedule(values) {
       requests.push(values)
       assert.equal(values.id, 12)
@@ -251,9 +390,9 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
     },
   })
   assert.deepEqual(Array.from(form.fields, field => field.label), [
-    '实验负责人', '实验人员', '记录本号', '实验项目分类',
+    '实验负责人', '实验人员', '记录本号', '实验项目分类', '项目状态',
   ])
-  assert.deepEqual(Array.from(form.fields.filter(field => field.options), f => f.label), ['实验负责人', '实验人员', '实验项目分类'])
+  assert.deepEqual(Array.from(form.fields.filter(field => field.options), f => f.label), ['实验负责人', '实验人员', '实验项目分类', '项目状态'])
   const owner = form.fields.find(field => field.key === 'experiment_owner')
   assert.equal(new Set(owner.options).size, 11)
   assert.equal(owner.filterable, true)
@@ -266,9 +405,10 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
   assert.deepEqual([...category.options], ['T200', '8K', 'Fortebio', 'Carterra', '体外活性', 'Gator'])
   assert.equal(category.filterable, true)
   assert.equal(category.multiple, undefined)
+  assert.equal(form.fields.find(field => field.key === 'project_status').options, statusOptions)
   const row = {
     id: 12, version: 2, remark: '原备注', notebook_no: 'NB-01', instrument: '旧仪器',
-    experiment_owner: '李紫燕', experimenter: '原实验人员',
+    experiment_owner: '李紫燕', experimenter: '原实验人员', project_status: '旧状态',
   }
   form.open(row)
   assert.equal(Object.hasOwn(form.draft.value, 'instrument'), false)
@@ -280,6 +420,8 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
   form.draft.value.experimenter.push(experimenter.options[7])
   assert.equal(form.draft.value.experiment_project_category, '')
   form.draft.value.experiment_project_category = 'Fortebio'
+  assert.equal(form.draft.value.project_status, '旧状态')
+  form.draft.value.project_status = '执行中'
   assert.equal(form.draft.value.repeat, false)
   Object.assign(form.draft.value, { startDate: '2026-12-18', startTime: '23:30', remark: '新备注', repeat: true })
   await form.confirm()
@@ -288,6 +430,7 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
   assert.equal(warnings.length, 2)
   assert.equal(form.visible.value, true)
   assert.equal(row.remark, '原备注')
+  assert.equal(row.project_status, '旧状态')
   form.draft.value.endDate = '2026-12-19'
   await form.confirm()
   assert.equal(requests[0].version, 2)
@@ -296,6 +439,7 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
   assert.equal(requests[0].notebook_no, 'NB-02')
   assert.equal(requests[0].experiment_owner, '李紫燕、都璐珩')
   assert.equal(requests[0].experimenter, '原实验人员、申钰')
+  assert.equal(requests[0].project_status, '执行中')
   assert.equal(row.version, 3)
   assert.equal(row.estimated_duration, '1.5 h')
   assert.equal(row.remark, '新备注')
@@ -306,6 +450,7 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
   assert.deepEqual([...form.draft.value.experiment_owner], ['李紫燕', '都璐珩'])
   assert.deepEqual([...form.draft.value.experimenter], ['原实验人员', '申钰'])
   assert.equal(form.draft.value.experiment_project_category, 'Fortebio')
+  assert.equal(form.draft.value.project_status, '执行中')
   assert.equal(form.draft.value.repeat, true)
   assert.equal(form.draft.value.startTime, '23:30')
   form.draft.value.experiment_owner = []
@@ -313,10 +458,29 @@ test('排班默认不重复，拒绝不完整和倒序时间，跨日时长保�
   await form.confirm()
   assert.equal(requests[1].experiment_owner, null)
   assert.equal(requests[1].experimenter, null)
+  assert.equal(Object.hasOwn(requests[1], 'project_status'), false)
+  form.open(row)
+  form.draft.value.project_status = undefined
+  await form.confirm()
+  assert.equal(requests[2].project_status, null)
+  for (const hidden of ['待排班', '未设置', '   ', null]) {
+    row.project_status = hidden
+    form.open(row)
+    assert.equal(form.initialProjectStatus.value, '')
+    assert.equal(form.draft.value.project_status, '')
+    await form.confirm()
+    assert.equal(Object.hasOwn(requests.at(-1), 'project_status'), false)
+    assert.equal(row.project_status, hidden)
+    form.open(row)
+    form.draft.value.project_status = '待开展'
+    await form.confirm()
+    assert.equal(row.project_status, '待开展')
+  }
   form.open({})
   assert.deepEqual([...form.draft.value.experiment_owner], [])
   assert.deepEqual([...form.draft.value.experimenter], [])
   assert.equal(form.draft.value.experiment_project_category, '')
+  assert.equal(form.draft.value.project_status, '')
   assert.equal(form.draft.value.remark, '')
   assert.equal(form.draft.value.repeat, false)
 })

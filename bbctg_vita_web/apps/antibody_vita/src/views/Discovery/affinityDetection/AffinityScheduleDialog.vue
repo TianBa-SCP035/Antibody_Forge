@@ -8,10 +8,15 @@ import {
 import { saveAffinitySchedule } from '#/api/discoveryAffinityDetection'
 import { notifyApiError } from '#/api/errors'
 
+const props = defineProps({
+  statusOptions: { type: Array, required: true },
+  hiddenStatuses: { type: Set, required: true },
+})
 const emit = defineEmits(['confirm'])
 const visible = ref(false)
 const saving = ref(false)
 const draft = ref({})
+const initialProjectStatus = ref('')
 let currentRow
 const ownerOptions = [
   '李紫燕', '徐佳乐', '都璐珩', '黄志诚', '王磊', '李天懿',
@@ -27,6 +32,7 @@ const fields = [
     options: ['T200', '8K', 'Fortebio', 'Carterra', '体外活性', 'Gator'],
     filterable: true,
   },
+  { key: 'project_status', label: '项目状态', options: props.statusOptions },
 ]
 
 const duration = computed(() => {
@@ -38,12 +44,15 @@ const duration = computed(() => {
 
 function open(row) {
   currentRow = row
+  const projectStatus = row.project_status ?? ''
+  initialProjectStatus.value = props.hiddenStatuses.has(projectStatus.trim()) ? '' : projectStatus
   const [startDate, startTime] = (row.started_at || '').split(/[ T]/)
   const [endDate, endTime] = (row.ended_at || '').split(/[ T]/)
   draft.value = {
     ...Object.fromEntries(fields.map(({ key, multiple }) => [
       key, multiple ? (row[key] ?? '').split('、').filter(Boolean) : row[key] ?? '',
     ])),
+    project_status: initialProjectStatus.value,
     startDate, startTime: startTime?.slice(0, 5),
     endDate, endTime: endTime?.slice(0, 5),
     repeat: row.repeat ?? false,
@@ -54,7 +63,7 @@ function open(row) {
 
 async function confirm() {
   if (saving.value || !visible.value) return
-  const { startDate, startTime, endDate, endTime, ...values } = draft.value
+  const { startDate, startTime, endDate, endTime, project_status, ...values } = draft.value
   if (duration.value === null && (startDate || startTime || endDate || endTime)) {
     ElMessage.warning('请完整选择实验开始和结束的日期、时间')
     return
@@ -68,9 +77,10 @@ async function confirm() {
     const saved = await saveAffinitySchedule({
       id: currentRow.id,
       version: currentRow.version,
-      ...Object.fromEntries(fields.map(({ key, multiple }) => [
+      ...Object.fromEntries(fields.filter(({ key }) => key !== 'project_status').map(({ key, multiple }) => [
         key, (multiple ? values[key].join('、') : values[key]) || null,
       ])),
+      ...((project_status || '') !== initialProjectStatus.value ? { project_status: project_status || null } : {}),
       remark: values.remark || null,
       repeat: values.repeat,
       started_at: startDate ? `${startDate} ${startTime}` : null,
@@ -126,6 +136,11 @@ defineExpose({ open })
           clearable
         >
           <ElOption v-if="!field.multiple && field.options.length" label="请选择" value="" />
+          <ElOption
+            v-if="field.key === 'project_status' && initialProjectStatus && !field.options.includes(initialProjectStatus)"
+            :label="initialProjectStatus"
+            :value="initialProjectStatus"
+          />
           <ElOption v-for="option in field.options" :key="option" :label="option" :value="option" />
         </ElSelect>
         <ElInput v-else v-model="draft[field.key]" :maxlength="field.maxlength || 255" />

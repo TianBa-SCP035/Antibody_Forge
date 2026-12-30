@@ -318,6 +318,7 @@ class AffinityTests(DbTestCase):
         self.user.permissions = [CREATE]
         self.assertEqual(self.client.post(BASE + "/create", data={"data": "{}"}).status_code, 403)
         self.assertEqual(self.client.post(BASE + "/list", json={}).status_code, 403)
+        self.assertEqual(self.client.post(BASE + "/monthly-stats", json={}).status_code, 403)
         self.user.permissions = [PAGE]
         self.assertEqual(self.client.post(BASE + "/create", data={"data": "{}"}).status_code, 403)
         self.assertEqual(self.client.post(BASE + "/schedule", json={}).status_code, 403)
@@ -470,6 +471,103 @@ class AffinityTests(DbTestCase):
         self.assertIsNone(cleared.json()["data"]["experimenter"])
         page = self.client.post(BASE + "/list", json={}).json()["data"]
         self.assertEqual([item["id"] for item in page["items"]], [other["id"], row["id"]])
+
+    def test_schedule_updates_project_status_and_preserves_it_when_omitted(self):
+        row = self.create(project_status="待排班").json()["data"]
+        schedule = {
+            "id": row["id"], "version": row["version"], "started_at": None, "ended_at": None,
+            "experiment_owner": None, "experimenter": None, "experiment_project_category": None,
+            "repeat": False, "remark": "排班备注",
+        }
+        self.user.permissions = [PAGE]
+        forbidden = self.client.post(BASE + "/schedule", json=schedule | {"project_status": "执行中"})
+        self.assertEqual(forbidden.status_code, 403, forbidden.text)
+        self.user.permissions.append(SCHEDULE)
+        invalid = self.client.post(BASE + "/schedule", json=schedule | {"project_status": "状" * 65})
+        self.assertEqual(invalid.status_code, 422, invalid.text)
+        unchanged = self.client.post(BASE + "/schedule", json=schedule)
+        self.assertEqual(unchanged.status_code, 200, unchanged.text)
+        self.assertEqual(unchanged.json()["data"]["project_status"], "待排班")
+        schedule["version"] = unchanged.json()["data"]["version"]
+        updated = self.client.post(BASE + "/schedule", json=schedule | {"project_status": "执行中"})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        saved = updated.json()["data"]
+        self.assertEqual(saved["project_status"], "执行中")
+        self.assertEqual(saved["remark"], "排班备注")
+        self.assertEqual(self.client.post(BASE + "/schedule", json=schedule | {"project_status": "完成"}).status_code, 409)
+        listed = self.client.post(BASE + "/list", json={"project_status": "执行中"})
+        self.assertEqual(listed.json()["data"]["items"], [saved])
+        cleared = self.client.post(BASE + "/schedule", json=schedule | {
+            "version": saved["version"], "project_status": None,
+        })
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertIsNone(cleared.json()["data"]["project_status"])
+        listed = self.client.post(BASE + "/list", json={"project_status": "执行中"})
+        self.assertEqual(listed.json()["data"]["items"], [])
+
+    def test_project_status_counts_include_all_pages_and_follow_other_filters(self):
+        complete = self.create(target_name="PD-1", project_status="完成").json()["data"]
+        legacy = self.create(target_name="PD-1", project_status="已完成").json()["data"]
+        self.create(target_name="PD-1", project_status="完成")
+        unset = self.create(target_name="PD-1").json()["data"]
+        self.create(target_name="CD47", project_status="执行中")
+
+        def list_data(**query):
+            res = self.client.post(BASE + "/list", json=query)
+            self.assertEqual(res.status_code, 200, res.text)
+            data = res.json()["data"]
+            return data, data["stats"]["project_status_counts"]
+
+        for page in (1, 2):
+            data, counts = list_data(page=page, limit=1)
+            self.assertEqual(data["page"], page)
+            self.assertEqual(len(data["items"]), 1)
+            self.assertEqual(data["total"], 5)
+            self.assertEqual(counts, {"完成": 2, "已完成": 1, "": 1, "执行中": 1})
+
+        for query, ids in (
+            ({"project_status_exact": "完成", "page": 2, "limit": 1}, [complete["id"]]),
+            ({"project_status_exact": ""}, [unset["id"]]),
+            ({"project_status_exact": "已完成"}, [legacy["id"]]),
+            ({"project_status": "已完"}, [legacy["id"]]),
+            ({"project_status_exact": "暂停"}, []),
+        ):
+            data, counts = list_data(target_name="PD", **query)
+            self.assertEqual([item["id"] for item in data["items"]], ids)
+            self.assertEqual(counts, {"完成": 2, "已完成": 1, "": 1})
+        data, counts = list_data(target_name="不存在")
+        self.assertEqual(data["total"], 0)
+        self.assertEqual(counts, {})
+
+    def test_monthly_stats_count_exact_status_by_order_year_and_month(self):
+        for target, status, date in (
+            ("PD-1", "完成", "2026-01-01 00:00:00"),
+            ("PD-1", "完成", "2026-01-31 23:59:59"),
+            ("PD-1", "完成", "2026-02-01 00:00:00"),
+            ("PD-1", "完成", "2019-12-31 23:59:59"),
+            ("PD-1", "已完成", "2026-02-02 00:00:00"),
+            ("PD-1", None, "2024-01-01 00:00:00"),
+            ("CD47", "完成", "2026-01-01 00:00:00"),
+        ):
+            res = self.create(target_name=target, project_status=status, ordered_at=date)
+            self.assertEqual(res.status_code, 200, res.text)
+        self.user.permissions = [PAGE]
+
+        def monthly(**filters):
+            res = self.client.post(BASE + "/monthly-stats", json={"target_name": "PD", **filters})
+            self.assertEqual(res.status_code, 200, res.text)
+            return [(row["year"], row["month"], row["count"]) for row in res.json()["data"]["months"]]
+
+        self.assertEqual(monthly(project_status_exact="完成"), [(2026, 1, 2), (2026, 2, 1), (2019, 12, 1)])
+        self.assertEqual(monthly(), [(2026, 1, 2), (2026, 2, 2), (2024, 1, 1), (2019, 12, 1)])
+        self.assertEqual(monthly(project_status_exact="", limit=1, page=2), [(2024, 1, 1)])
+        self.assertEqual(monthly(project_status_exact="暂停"), [])
+        self.assertEqual(monthly(
+            project_status_exact="完成", ordered_at_start="2026-01-31 23:59:59", ordered_at_end="2026-02-01 00:00:00",
+        ), [(2026, 1, 1), (2026, 2, 1)])
+        self.assertEqual(self.client.post(BASE + "/monthly-stats", json={
+            "ordered_at_start": "2026-02-01 00:00:00", "ordered_at_end": "2026-01-31 23:59:59",
+        }).status_code, 422)
 
     def test_list_filters_and_ordered_at_range(self):
         first = self.create(
